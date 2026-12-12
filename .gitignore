@@ -12,13 +12,28 @@ service-account*.json
 # Configurações locais do Claude
 .claude/settings.local.json
 
-# Dependências e builds
-node_modules/
-dist/
-build/
-.next/
-__pycache__/
-.venv/
+# Supabase CLI (arquivos locais)
+supabase/.temp/
+supabase/.branches/
+
+# Dependências
+/node_modules
+/.pnp
+.pnp.*
+
+# Testes
+/coverage
+
+# Next.js
+/.next/
+/out/
+/build
+.vercel
+*.tsbuildinfo
+next-env.d.ts
+
+# Logs
+npm-debug.log*
 
 # Sistema
 .DS_Store
