@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { faturaDaCompra, parcelar } from "./fatura.ts";
+import { faturaComVencimentoEm, faturaDaCompra, parcelar, situacaoFatura } from "./fatura.ts";
 
 const cartao = { diaFechamento: 25, diaVencimento: 5 };
 
@@ -44,6 +44,48 @@ describe("faturaDaCompra", () => {
   it("rejeita data inválida", () => {
     assert.throws(() => faturaDaCompra("2027-02-30", cartao));
     assert.throws(() => faturaDaCompra("12/10/2026", cartao));
+  });
+});
+
+describe("faturaComVencimentoEm", () => {
+  it("monta a fatura que vence no mês escolhido", () => {
+    assert.deepEqual(faturaComVencimentoEm("2027-01", cartao), faturaDaCompra("2026-12-10", cartao));
+    const c = { diaFechamento: 3, diaVencimento: 10 };
+    assert.deepEqual(faturaComVencimentoEm("2027-02", c), {
+      fechamento: "2027-02-03",
+      vencimento: "2027-02-10",
+      mesCaixa: "2027-02",
+    });
+  });
+});
+
+describe("situacaoFatura", () => {
+  const f = { fechamento: "2026-12-25", vencimento: "2027-01-05", totalCentavos: -1000 };
+  it("aberta até o fechamento", () => {
+    assert.equal(situacaoFatura({ ...f, pagoCentavos: 0 }, "2026-12-25").situacao, "aberta");
+  });
+  it("fechada depois do fechamento, sem pagamento", () => {
+    assert.deepEqual(situacaoFatura({ ...f, pagoCentavos: 0 }, "2026-12-26"), {
+      situacao: "fechada",
+      faltaCentavos: 1000,
+    });
+  });
+  it("parcial, paga e atrasada", () => {
+    assert.deepEqual(situacaoFatura({ ...f, pagoCentavos: 300 }, "2027-01-02"), {
+      situacao: "parcial",
+      faltaCentavos: 700,
+    });
+    assert.equal(situacaoFatura({ ...f, pagoCentavos: 1000 }, "2027-01-10").situacao, "paga");
+    assert.deepEqual(situacaoFatura({ ...f, pagoCentavos: 300 }, "2027-01-06"), {
+      situacao: "atrasada",
+      faltaCentavos: 700,
+    });
+  });
+  it("fatura só com estorno (crédito) conta como paga", () => {
+    assert.equal(
+      situacaoFatura({ ...f, totalCentavos: 500, pagoCentavos: 0 }, "2027-01-10").situacao,
+      "paga",
+    );
   });
 });
 

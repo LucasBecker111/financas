@@ -83,6 +83,36 @@ function faturaQueFechaEm(fechaEm: AnoMes, cartao: Cartao): Fatura {
   };
 }
 
+/** Fatura do cartão que vence no mês `mes` ("YYYY-MM"). Usada para mover compra e pagar. */
+export function faturaComVencimentoEm(mes: string, cartao: Cartao): Fatura {
+  validarCartao(cartao);
+  const { ano, mes: m } = lerData(`${mes}-01`);
+  const venceEm = { ano, mes: m };
+  const fechaEm =
+    cartao.diaVencimento > cartao.diaFechamento ? venceEm : somarMeses(venceEm, -1);
+  return faturaQueFechaEm(fechaEm, cartao);
+}
+
+export type Situacao = "aberta" | "fechada" | "parcial" | "paga" | "atrasada";
+
+/**
+ * Situação de uma fatura em `hoje` ("YYYY-MM-DD").
+ * totalCentavos: soma das compras e estornos (negativo = a pagar).
+ * pagoCentavos: soma dos pagamentos (positivo).
+ */
+export function situacaoFatura(
+  f: { fechamento: string; vencimento: string; totalCentavos: number; pagoCentavos: number },
+  hoje: string,
+): { situacao: Situacao; faltaCentavos: number } {
+  const devido = Math.max(0, -f.totalCentavos);
+  const falta = Math.max(0, devido - f.pagoCentavos);
+  if (hoje <= f.fechamento) return { situacao: "aberta", faltaCentavos: falta };
+  if (falta === 0) return { situacao: "paga", faltaCentavos: 0 };
+  if (hoje > f.vencimento) return { situacao: "atrasada", faltaCentavos: falta };
+  if (f.pagoCentavos > 0) return { situacao: "parcial", faltaCentavos: falta };
+  return { situacao: "fechada", faltaCentavos: falta };
+}
+
 /** Fatura em que uma compra (ou estorno) feita em `dataCompra` entra. */
 export function faturaDaCompra(dataCompra: string, cartao: Cartao): Fatura {
   validarCartao(cartao);

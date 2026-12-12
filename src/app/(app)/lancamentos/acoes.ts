@@ -1,0 +1,169 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { exigirUsuario, voltar } from "@/lib/supabase/acesso";
+import { lerValor } from "@/lib/dinheiro";
+import { ehData, ehMes } from "@/lib/datas";
+import { parcelar } from "@/lib/fatura";
+
+type Natureza = "despesa" | "receita" | "estorno";
+type Escopo = "esta" | "proximas" | "todas";
+
+function texto(f: FormData, nome: string) {
+  return String(f.get(nome) ?? "").trim();
+}
+
+/** "conta:<id>" ou "cartao:<id>" */
+function lerOnde(valor: string): { conta_id: string | null; cartao_id: string | null } | null {
+  const [tipo, id] = valor.split(":");
+  if (!id) return null;
+  if (tipo === "conta") return { conta_id: id, cartao_id: null };
+  if (tipo === "cartao") return { conta_id: null, cartao_id: id };
+  return null;
+}
+
+export async function criarLancamento(f: FormData) {
+  const { supabase } = await exigirUsuario();
+  const volta = `/lancamentos?mes=${texto(f, "mes")}`;
+  const natureza = texto(f, "natureza") as Natureza;
+  const descricao = texto(f, "descricao");
+  const valor = lerValor(texto(f, "valor"));
+  const data = texto(f, "data");
+  const onde = lerOnde(texto(f, "onde"));
+  const parcelas = Number(texto(f, "parcelas") || "1");
+
+  if (!["despesa", "receita", "estorno"].includes(natureza)) voltar(volta, { erro: "Tipo inválido." });
+  if (!descricao) voltar(volta, { erro: "Informe a descrição." });
+  if (!valor) voltar(volta, { erro: "Valor inválido. Use, por exemplo, 1.234,56." });
+  if (!ehData(data)) voltar(volta, { erro: "Data inválida." });
+  if (!onde) voltar(volta, { erro: "Escolha a conta ou o cartão." });
+  if (!Number.isInteger(parcelas) || parcelas < 1 || parcelas > 48) {
+    voltar(volta, { erro: "Parcelas devem ser de 1 a 48." });
+  }
+  if (onde.cartao_id && natureza === "receita") {
+    voltar(volta, { erro: "No cartão, use Despesa ou Estorno (estorno é positivo)." });
+  }
+  if (onde.conta_id && natureza === "estorno") {
+    voltar(volta, { erro: "Estorno é lançado no cartão. Na conta, use Receita." });
+  }
+  if (parcelas > 1 && (!onde.cartao_id || natureza !== "despesa")) {
+    voltar(volta, { erro: "Só compras no cartão podem ser parceladas." });
+  }
+
+  const sinal = natureza === "despesa" ? -1 : 1;
+  const base = {
+    descricao,
+    data,
+    conta_id: onde.conta_id,
+    cartao_id: onde.cartao_id,
+    tipo: natureza === "estorno" ? "estorno" : "normal",
+  };
+
+  let linhas: Record<string, unknown>[];
+  if (parcelas === 1) {
+    linhas = [{ ...base, valor_centavos: sinal * valor }];
+  } else {
+    // A divisão do valor vem do fatura.ts; a fatura de cada parcela, o banco calcula.
+    const compraId = crypto.randomUUID();
+    const cartaoQualquer = { diaFechamento: 1, diaVencimento: 2 }; // só para dividir o valor
+    linhas = parcelar(sinal * valor, parcelas, data, cartaoQualquer).map((p) => ({
+      ...base,
+      valor_centavos: p.valorCentavos,
+      compra_id: compraId,
+      parcela_numero: p.numero,
+      parcela_total: p.total,
+    }));
+  }
+
+  const { error } = await supabase.from("lancamentos").insert(linhas);
+  if (error) voltar(volta, { erro: `Não foi possível salvar: ${error.message}` });
+  revalidatePath("/", "layout");
+  voltar(volta, { ok: parcelas > 1 ? `Compra lançada em ${parcelas} parcelas.` : "Lançamento salvo." });
+}
+
+type Linha = {
+  id: string;
+  compra_id: string | null;
+  parcela_numero: number | null;
+  valor_centavos: number;
+  cartao_id: string | null;
+  data: string;
+};
+
+async function carregar(supabase: Awaited<ReturnType<typeof exigirUsuario>>["supabase"], id: string) {
+  const { data } = await supabase
+    .from("lancamentos")
+    .select("id, compra_id, parcela_numero, valor_centavos, cartao_id, data")
+    .eq("id", id)
+    .single();
+  return data as Linha | null;
+}
+
+/** Filtro das linhas afetadas conforme o escopo (só faz diferença em compra parcelada). */
+function filtrarEscopo<Q extends { eq: (c: string, v: unknown) => Q; gte: (c: string, v: unknown) => Q }>(
+  q: Q,
+  linha: Linha,
+  escopo: Escopo,
+): Q {
+  if (!linha.compra_id || escopo === "esta") return q.eq("id", linha.id);
+  if (escopo === "proximas") return q.eq("compra_id", linha.compra_id).gte("parcela_numero", linha.parcela_numero);
+  return q.eq("compra_id", linha.compra_id);
+}
+
+function lerEscopo(f: FormData): Escopo {
+  const e = texto(f, "escopo");
+  return e === "proximas" || e === "todas" ? e : "esta";
+}
+
+export async function editarLancamento(id: string, f: FormData) {
+  const { supabase } = await exigirUsuario();
+  const volta = `/lancamentos/${id}`;
+  const linha = await carregar(supabase, id);
+  if (!linha) voltar("/lancamentos", { erro: "Lançamento não encontrado." });
+
+  const descricao = texto(f, "descricao");
+  const valor = lerValor(texto(f, "valor"));
+  const data = texto(f, "data");
+  const escopo = lerEscopo(f);
+  if (!descricao) voltar(volta, { erro: "Informe a descrição." });
+  if (!valor) voltar(volta, { erro: "Valor inválido." });
+  if (!ehData(data)) voltar(volta, { erro: "Data inválida." });
+
+  // Mantém o sinal: despesa continua negativa, receita/estorno positivos.
+  const sinal = Number(linha.valor_centavos) < 0 ? -1 : 1;
+  const { error } = await filtrarEscopo(
+    supabase.from("lancamentos").update({ descricao, valor_centavos: sinal * valor, data }),
+    linha,
+    escopo,
+  );
+  if (error) voltar(volta, { erro: `Não foi possível salvar: ${error.message}` });
+
+  // Fatura: vale só para esta linha. Na fatura escolhida à mão, o banco mantém o mês
+  // e ajusta o dia ao vencimento do cartão.
+  if (linha.cartao_id) {
+    const fatura = texto(f, "fatura");
+    const mudanca =
+      fatura === "auto"
+        ? { fatura_manual: false }
+        : ehMes(fatura)
+          ? { fatura_manual: true, vencimento_fatura: `${fatura}-01` }
+          : null;
+    if (mudanca) {
+      const r = await supabase.from("lancamentos").update(mudanca).eq("id", id);
+      if (r.error) voltar(volta, { erro: `Não foi possível mudar a fatura: ${r.error.message}` });
+    }
+  }
+
+  revalidatePath("/", "layout");
+  voltar(volta, { ok: "Lançamento salvo." });
+}
+
+export async function excluirLancamento(id: string, f: FormData) {
+  const { supabase } = await exigirUsuario();
+  const linha = await carregar(supabase, id);
+  if (!linha) voltar("/lancamentos", { erro: "Lançamento não encontrado." });
+  const { error } = await filtrarEscopo(supabase.from("lancamentos").delete(), linha, lerEscopo(f));
+  if (error) voltar(`/lancamentos/${id}`, { erro: `Não foi possível excluir: ${error.message}` });
+  revalidatePath("/", "layout");
+  voltar(`/lancamentos?mes=${texto(f, "mes")}`, { ok: "Lançamento excluído." });
+}
