@@ -1,0 +1,25 @@
+# Credenciais e segredos — nunca versionar
+Client ID.txt
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+secrets*.json
+service-account*.json
+
+# Configurações locais do Claude
+.claude/settings.local.json
+
+# Dependências e builds
+node_modules/
+dist/
+build/
+.next/
+__pycache__/
+.venv/
+
+# Sistema
+.DS_Store
+Thumbs.db
