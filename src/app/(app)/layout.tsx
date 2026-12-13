@@ -6,6 +6,7 @@ const links = [
   { href: "/lancamentos", texto: "Lançamentos" },
   { href: "/faturas", texto: "Faturas" },
   { href: "/contas-e-cartoes", texto: "Contas e cartões" },
+  { href: "/conexoes", texto: "Conexões" },
 ] as const;
 
 export default function AppLayout({ children }: LayoutProps<"/">) {

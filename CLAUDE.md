@@ -18,6 +18,14 @@
 - **Parcelas**: uma parcela por fatura. A parcela 1 vai para a fatura da data da compra e cada parcela seguinte para a fatura do mês seguinte. Centavos que sobram da divisão ficam na primeira parcela. Cada parcela é uma linha, ligadas por `compra_id`; editar/excluir pode valer para "só esta", "esta e as próximas" ou "todas".
 - **Estorno**: é um lançamento **positivo** no cartão, na fatura em que o estorno aparece.
 - **Pagamento de fatura**: lançamento na conta (`tipo = 'pagamento_fatura'`, negativo, ligado ao cartão e ao vencimento pagos). Diminui o saldo da conta, mas **não entra em receitas/despesas** (as compras já contaram no mês do vencimento). Mesmo para `transferencia`. Regra em `src/lib/lancamentos.ts` (`contaNoResultado`).
+- **Importação do banco (Pluggy / Meu Pluggy)** — `src/lib/pluggy/` (tradução em `mapear.ts`, com testes):
+  - **Fatura informada pelo banco vale sobre o nosso cálculo** (decisão do dono). Prioridade: escolhida à mão > informada pelo banco (`fatura_do_banco`) > cálculo pela data da compra.
+  - Sinal pelo tipo do Pluggy: `DEBIT` = negativo, `CREDIT` = positivo (conta e cartão). Datas em Brasília; meia-noite UTC é data pura.
+  - Parcela: uma linha por parcela, `data` = data original da compra, parcelas ligadas por `compra_id` (agrupadas por cartão + data + nº de parcelas + descrição).
+  - Crédito no cartão = estorno; o "pagamento recebido" no extrato do cartão **não** é importado (o pagamento é registrado na conta).
+  - Pagamento de fatura na conta: vira `pagamento_fatura` quando dá para saber o cartão e a fatura; senão `transferencia` (as duas ficam fora de receitas/despesas).
+  - Sincronizar = reler tudo e reconciliar pelo `pluggy_transaction_id`; apaga só importados que o banco não lista mais; compra movida à mão mantém a fatura. Saldo inicial da conta é ajustado para o saldo do app bater com o do banco.
+  - Credenciais `PLUGGY_CLIENT_ID`/`PLUGGY_CLIENT_SECRET` só no `.env.local`, sem `NEXT_PUBLIC_`; o cliente da API importa `server-only`. Transações só pelo `GET /v2/transactions` (o antigo foi desligado).
 - **Situação da fatura**: aberta (até o fechamento), fechada, paga em parte, paga ou atrasada (`situacaoFatura` em `src/lib/fatura.ts`). "Hoje" é sempre no horário de Brasília (`src/lib/datas.ts`).
 
 ## Banco de dados e segurança

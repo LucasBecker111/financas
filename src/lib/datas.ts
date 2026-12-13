@@ -39,6 +39,11 @@ export function nomeDoMes(mes: string): string {
   return `${nomesMeses[m - 1]} de ${a}`;
 }
 
+/** A data/hora `iso` cai nos próximos `dias` dias (ou já passou)? */
+export function venceEmAte(iso: string, dias: number, agora: number = Date.now()): boolean {
+  return Date.parse(iso) < agora + dias * 86400000;
+}
+
 /** "2026-12-05" -> "05/12/2026" */
 export function dataBr(data: string): string {
   const [a, m, d] = data.split("-");

@@ -14,10 +14,12 @@ export type LancamentoLinha = {
   parcela_numero: number | null;
   parcela_total: number | null;
   compra_id?: string | null;
+  pendente?: boolean;
+  fatura_do_banco?: boolean;
 };
 
 export const COLUNAS_LANCAMENTO =
-  "id, descricao, valor_centavos, data, tipo, conta_id, cartao_id, fatura_cartao_id, vencimento_fatura, fatura_manual, parcela_numero, parcela_total, compra_id";
+  "id, descricao, valor_centavos, data, tipo, conta_id, cartao_id, fatura_cartao_id, vencimento_fatura, fatura_manual, fatura_do_banco, pendente, parcela_numero, parcela_total, compra_id";
 
 /**
  * Entra em receitas/despesas? Pagamento de fatura e transferência não:

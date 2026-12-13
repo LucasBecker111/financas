@@ -158,6 +158,10 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
                     </span>
                   )}
                   {l.tipo === "estorno" && <span className="ml-1 text-xs text-neutral-500">estorno</span>}
+                  {l.pendente && <span className="ml-1 text-xs text-amber-600">pendente</span>}
+                  {l.tipo === "transferencia" && (
+                    <span className="ml-1 text-xs text-neutral-500">transferência</span>
+                  )}
                   {l.tipo === "pagamento_fatura" && (
                     <span className="ml-1 text-xs text-neutral-500">pagamento de fatura</span>
                   )}

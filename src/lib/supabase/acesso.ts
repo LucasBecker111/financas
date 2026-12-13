@@ -1,3 +1,4 @@
+import { io } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "./server";
 
@@ -7,6 +8,9 @@ import { createClient } from "./server";
  * então cada uma confere o login (a segurança por linha do banco é a segunda barreira).
  */
 export async function exigirUsuario() {
+  // O login do Supabase lê o relógio (Date.now) para checar a validade da sessão; com Cache
+  // Components isso precisa ficar fora da pré-montagem da página (ver docs do `io`).
+  await io();
   const supabase = await createClient();
   const {
     data: { user },

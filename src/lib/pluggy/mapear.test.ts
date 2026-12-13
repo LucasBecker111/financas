@@ -1,0 +1,194 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  agruparParcelas,
+  dataLocal,
+  diasDoCartao,
+  faturaPaga,
+  mapearTransacaoCartao,
+  mapearTransacaoConta,
+  nomeDaConta,
+  normalizarDescricao,
+  valorComSinal,
+} from "./mapear.ts";
+import type { PluggyTransacao } from "./api.ts";
+
+const tx = (p: Partial<PluggyTransacao>): PluggyTransacao => ({
+  id: "t1",
+  description: "Compra",
+  amount: 10,
+  date: "2026-12-10T00:00:00.000Z",
+  type: "DEBIT",
+  status: "POSTED",
+  ...p,
+});
+
+describe("datas e valores", () => {
+  it("meia-noite UTC é data pura; outros horários vão para Brasília", () => {
+    assert.equal(dataLocal("2026-12-10T00:00:00.000Z"), "2026-12-10");
+    assert.equal(dataLocal("2026-12-10"), "2026-12-10");
+    assert.equal(dataLocal("2026-12-11T02:30:00.000Z"), "2026-12-10");
+  });
+  it("sinal pelo tipo: DEBIT negativo, CREDIT positivo", () => {
+    assert.equal(valorComSinal({ type: "DEBIT", amount: 12.34 }), -1234);
+    assert.equal(valorComSinal({ type: "DEBIT", amount: -12.34 }), -1234);
+    assert.equal(valorComSinal({ type: "CREDIT", amount: -50 }), 5000);
+    assert.equal(valorComSinal({ type: "CREDIT", amount: 0.1 + 0.2 }), 30);
+  });
+});
+
+describe("cartão", () => {
+  const ctx = { cartaoId: "c1", vencimentoPorFatura: new Map([["b1", "2027-01-05T00:00:00.000Z"]]) };
+
+  it("compra com fatura do banco (billId)", () => {
+    const l = mapearTransacaoCartao(tx({ creditCardMetadata: { billId: "b1" } }), ctx)!;
+    assert.equal(l.valor_centavos, -1000);
+    assert.equal(l.tipo, "normal");
+    assert.equal(l.fatura_do_banco, true);
+    assert.equal(l.vencimento_fatura, "2027-01-05");
+  });
+
+  it("compra pendente usa a previsão de fatura (billForecastDate)", () => {
+    const l = mapearTransacaoCartao(
+      tx({ status: "PENDING", creditCardMetadata: { billForecastDate: "2027-02" } }),
+      ctx,
+    )!;
+    assert.equal(l.pendente, true);
+    assert.equal(l.vencimento_fatura, "2027-02-01");
+  });
+
+  it("sem informação do banco, fica com o nosso cálculo", () => {
+    const l = mapearTransacaoCartao(tx({}), ctx)!;
+    assert.equal(l.fatura_do_banco, false);
+    assert.equal(l.vencimento_fatura, null);
+  });
+
+  it("estorno entra positivo; pagamento da fatura no cartão é ignorado", () => {
+    const e = mapearTransacaoCartao(tx({ type: "CREDIT", amount: -30, description: "Estorno Loja" }), ctx)!;
+    assert.equal(e.tipo, "estorno");
+    assert.equal(e.valor_centavos, 3000);
+    assert.equal(
+      mapearTransacaoCartao(tx({ type: "CREDIT", amount: -500, description: "Pagamento recebido" }), ctx),
+      null,
+    );
+    assert.equal(
+      mapearTransacaoCartao(tx({ type: "CREDIT", amount: -500, description: "X", operationType: "PAGAMENTO_FATURA" }), ctx),
+      null,
+    );
+  });
+
+  it("parcela usa a data original da compra e as parcelas ficam na mesma compra", () => {
+    const meta = (n: number) => ({ installmentNumber: n, totalInstallments: 3, purchaseDate: "2026-11-20" });
+    const linhas = agruparParcelas([
+      mapearTransacaoCartao(tx({ id: "p1", description: "LOJA X 01/03", date: "2026-11-20T00:00:00.000Z", creditCardMetadata: meta(1) }), ctx)!,
+      mapearTransacaoCartao(tx({ id: "p2", description: "LOJA X 02/03", date: "2026-12-20T00:00:00.000Z", creditCardMetadata: meta(2) }), ctx)!,
+      mapearTransacaoCartao(tx({ id: "p3", description: "LOJA X PARC 3/3", date: "2027-01-20T00:00:00.000Z", creditCardMetadata: meta(3) }), ctx)!,
+    ]);
+    assert.deepEqual(linhas.map((l) => [l.data, l.parcela_numero, l.parcela_total]), [
+      ["2026-11-20", 1, 3],
+      ["2026-11-20", 2, 3],
+      ["2026-11-20", 3, 3],
+    ]);
+    assert.ok(linhas[0].compra_id);
+    assert.ok(linhas.every((l) => l.compra_id === linhas[0].compra_id));
+    assert.ok(linhas.every((l) => !("chave_compra" in l)));
+  });
+
+  it("duas compras iguais no mesmo dia viram compras separadas", () => {
+    const meta = { installmentNumber: 1, totalInstallments: 2, purchaseDate: "2026-11-20" };
+    const [a, b] = agruparParcelas([
+      mapearTransacaoCartao(tx({ id: "a", creditCardMetadata: meta }), ctx)!,
+      mapearTransacaoCartao(tx({ id: "b", creditCardMetadata: meta }), ctx)!,
+    ]);
+    assert.notEqual(a.compra_id, b.compra_id);
+  });
+
+  it("normaliza descrição de parcela", () => {
+    assert.equal(normalizarDescricao("LOJA X 02/10"), "loja x");
+    assert.equal(normalizarDescricao("Loja X - Parc 2 de 10"), "loja x");
+  });
+});
+
+describe("conta corrente", () => {
+  const cartoes = [
+    { id: "nu", nome: "Nubank Ultravioleta", conexao_id: "cx-nu", vencimentos: ["2026-12-05", "2027-01-05"] },
+    { id: "itau", nome: "Itaú Click", conexao_id: "cx-itau", vencimentos: ["2026-12-10", "2027-01-10"] },
+  ];
+  const ctx = { contaId: "cc", conexaoId: "cx-itau", cartoes };
+
+  it("despesa e receita comuns", () => {
+    assert.equal(mapearTransacaoConta(tx({ description: "Padaria", amount: -8 }), ctx)!.valor_centavos, -800);
+    const salario = mapearTransacaoConta(tx({ type: "CREDIT", amount: 5000, description: "Salário" }), ctx)!;
+    assert.equal(salario.valor_centavos, 500000);
+    assert.equal(salario.tipo, "normal");
+  });
+
+  it("pagamento de fatura reconhecido pelo nome do cartão", () => {
+    const l = mapearTransacaoConta(
+      tx({ description: "PAGAMENTO FATURA NUBANK", amount: -1200, date: "2027-01-03T00:00:00.000Z" }),
+      ctx,
+    )!;
+    assert.equal(l.tipo, "pagamento_fatura");
+    assert.equal(l.fatura_cartao_id, "nu");
+    assert.equal(l.vencimento_fatura, "2027-01-05");
+  });
+
+  it("pagamento de fatura sem cartão identificável vira transferência", () => {
+    const l = mapearTransacaoConta(
+      tx({ description: "PAGTO CARTAO CREDITO", amount: -100, date: "2027-01-03T00:00:00.000Z" }),
+      { ...ctx, conexaoId: "outro-banco" },
+    )!;
+    assert.equal(l.tipo, "transferencia");
+    assert.equal(l.fatura_cartao_id, null);
+  });
+
+  it("fatura paga: vencimento mais próximo a partir de 10 dias antes", () => {
+    assert.equal(faturaPaga("2027-01-03", ["2026-12-05", "2027-01-05", "2027-02-05"]), "2027-01-05");
+    assert.equal(faturaPaga("2027-01-08", ["2027-01-05", "2027-02-05"]), "2027-01-05");
+    assert.equal(faturaPaga("2027-06-01", ["2027-01-05"]), null);
+  });
+});
+
+describe("dias do cartão", () => {
+  it("pela fatura mais recente com fechamento", () => {
+    assert.deepEqual(
+      diasDoCartao(
+        [
+          { id: "1", dueDate: "2026-12-05T00:00:00.000Z", billClosingDate: "2026-11-27T00:00:00.000Z" },
+          { id: "2", dueDate: "2027-01-05T00:00:00.000Z", billClosingDate: "2026-12-26T00:00:00.000Z" },
+        ],
+        {},
+      ),
+      { dia_fechamento: 26, dia_vencimento: 5 },
+    );
+  });
+  it("sem fechamento informado, estima 7 dias antes do vencimento", () => {
+    assert.deepEqual(diasDoCartao([{ id: "1", dueDate: "2027-01-10" }], {}), {
+      dia_fechamento: 3,
+      dia_vencimento: 10,
+    });
+    assert.deepEqual(diasDoCartao([{ id: "1", dueDate: "2027-01-05" }], {}), {
+      dia_fechamento: 29,
+      dia_vencimento: 5,
+    });
+  });
+  it("sem nenhuma fatura nem vencimento", () => {
+    assert.equal(diasDoCartao([], { creditData: null }), null);
+  });
+});
+
+describe("nome da conta no app", () => {
+  const xp = { name: "Conta XP", marketingName: null, number: "123-9", subtype: "CHECKING_ACCOUNT" };
+
+  it("usa nome e final do número", () => {
+    assert.equal(nomeDaConta(xp, new Set()), "Conta XP ••23-9");
+  });
+
+  it("nome já usado por outra conta ganha o tipo e, se ainda repetir, um número", () => {
+    const usados = new Set(["Conta XP ••23-9"]);
+    assert.equal(nomeDaConta(xp, usados), "Conta XP ••23-9 (corrente)");
+    usados.add("Conta XP ••23-9 (corrente)");
+    assert.equal(nomeDaConta(xp, usados), "Conta XP ••23-9 (corrente) 2");
+    assert.equal(nomeDaConta({ ...xp, subtype: null }, new Set(["Conta XP ••23-9"])), "Conta XP ••23-9 2");
+  });
+});

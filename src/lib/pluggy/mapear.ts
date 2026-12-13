@@ -1,0 +1,261 @@
+// Traduz dados do Pluggy para as regras do app (ver CLAUDE.md). Funções puras, testadas
+// em mapear.test.ts. Valores do Pluggy vêm em reais (número); aqui viram centavos.
+import { createHash } from "node:crypto";
+import type { PluggyConta, PluggyFatura, PluggyTransacao } from "./api";
+
+const FUSO = "America/Sao_Paulo";
+
+const TIPO_DA_CONTA: Record<string, string> = {
+  CHECKING_ACCOUNT: "corrente",
+  SAVINGS_ACCOUNT: "poupança",
+  CREDIT_CARD: "cartão",
+};
+
+/**
+ * Nome da conta/cartão no app: "Nome ••1234". O banco não aceita dois nomes iguais por usuário,
+ * então, se já estiver em uso (`usados`), acrescenta o tipo e, se ainda repetir, um número.
+ */
+export function nomeDaConta(
+  c: Pick<PluggyConta, "name" | "marketingName" | "number" | "subtype">,
+  usados: Set<string>,
+): string {
+  const base = (c.marketingName || c.name || "Conta").trim();
+  const nome = c.number ? `${base} ••${c.number.slice(-4)}` : base;
+  if (!usados.has(nome)) return nome;
+  const tipo = c.subtype ? TIPO_DA_CONTA[c.subtype] : undefined;
+  const comTipo = tipo ? `${nome} (${tipo})` : nome;
+  if (!usados.has(comTipo)) return comTipo;
+  for (let n = 2; ; n++) if (!usados.has(`${comTipo} ${n}`)) return `${comTipo} ${n}`;
+}
+
+/** Data do Pluggy -> "YYYY-MM-DD" em Brasília. Meia-noite UTC = data sem hora (não volta um dia). */
+export function dataLocal(valor: string): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(valor)) return valor;
+  if (/T00:00:00(\.000)?Z$/.test(valor)) return valor.slice(0, 10);
+  return new Intl.DateTimeFormat("en-CA", { timeZone: FUSO }).format(new Date(valor));
+}
+
+export function centavos(reais: number): number {
+  return Math.round(Math.abs(reais) * 100);
+}
+
+/** DEBIT = sai dinheiro (negativo); CREDIT = entra (positivo). Vale para conta e cartão. */
+export function valorComSinal(t: Pick<PluggyTransacao, "type" | "amount">): number {
+  const v = centavos(t.amount);
+  if (t.type === "DEBIT") return -v;
+  if (t.type === "CREDIT") return v;
+  return -Math.round(t.amount * 100); // sem tipo: positivo no Pluggy = despesa
+}
+
+function dia(data: string): number {
+  return Number(data.slice(8, 10));
+}
+
+/** Dias de fechamento e vencimento do cartão, pela fatura mais recente do banco. */
+export function diasDoCartao(
+  faturas: PluggyFatura[],
+  conta: Pick<PluggyConta, "creditData">,
+): { dia_fechamento: number; dia_vencimento: number } | null {
+  const ordenadas = [...faturas].sort((a, b) => b.dueDate.localeCompare(a.dueDate));
+  const comFechamento = ordenadas.find((f) => f.billClosingDate);
+  if (comFechamento?.billClosingDate) {
+    return {
+      dia_fechamento: dia(dataLocal(comFechamento.billClosingDate)),
+      dia_vencimento: dia(dataLocal(comFechamento.dueDate)),
+    };
+  }
+  const vencimento = ordenadas[0]?.dueDate ?? conta.creditData?.balanceDueDate;
+  if (!vencimento) return null;
+  const v = dia(dataLocal(vencimento));
+  // Sem data de fechamento: os bancos costumam fechar ~7 dias antes do vencimento.
+  return { dia_fechamento: ((v - 8 + 31) % 31) + 1, dia_vencimento: v };
+}
+
+const PAGAMENTO_NO_CARTAO = /pagamento|pagto|pgto|pag\s+fat/i;
+const PAGAMENTO_DE_FATURA_NA_CONTA = /fatura|cart[aã]o de cr[eé]dito|pag(to|amento)?\s*cart|pgto\s*cart/i;
+
+export type LinhaImportada = {
+  pluggy_transaction_id: string;
+  descricao: string;
+  valor_centavos: number;
+  data: string;
+  pendente: boolean;
+  tipo: "normal" | "estorno" | "pagamento_fatura" | "transferencia";
+  conta_id: string | null;
+  cartao_id: string | null;
+  fatura_do_banco: boolean;
+  vencimento_fatura: string | null;
+  fatura_cartao_id: string | null;
+  parcela_numero: number | null;
+  parcela_total: number | null;
+  compra_id: string | null;
+  /** Só para agrupar parcelas; não vai para o banco. */
+  chave_compra?: string;
+};
+
+function descricaoDe(t: PluggyTransacao) {
+  return (t.description || t.descriptionRaw || "Sem descrição").trim();
+}
+
+/**
+ * Compra no cartão. Devolve null quando a linha não deve ser importada
+ * (pagamento da fatura no extrato do cartão: o pagamento fica registrado na conta).
+ */
+export function mapearTransacaoCartao(
+  t: PluggyTransacao,
+  ctx: { cartaoId: string; vencimentoPorFatura: Map<string, string> },
+): LinhaImportada | null {
+  const valor = valorComSinal(t);
+  if (valor === 0) return null;
+  const descricao = descricaoDe(t);
+  if (valor > 0 && (t.operationType === "PAGAMENTO_FATURA" || PAGAMENTO_NO_CARTAO.test(descricao))) {
+    return null;
+  }
+
+  const m = t.creditCardMetadata ?? {};
+  const data = dataLocal(m.purchaseDate ?? t.date);
+
+  // Fatura informada pelo banco (vale sobre o nosso cálculo).
+  let vencimento: string | null = null;
+  if (m.billId && ctx.vencimentoPorFatura.has(m.billId)) {
+    vencimento = dataLocal(ctx.vencimentoPorFatura.get(m.billId)!);
+  } else if (m.billForecastDate && /^\d{4}-\d{2}/.test(m.billForecastDate)) {
+    vencimento = `${m.billForecastDate.slice(0, 7)}-01`;
+  }
+
+  const total = m.totalInstallments ?? 0;
+  const numero = m.installmentNumber ?? 0;
+  const parcelado = total > 1 && numero >= 1 && numero <= total && valor < 0;
+
+  return {
+    pluggy_transaction_id: t.id,
+    descricao,
+    valor_centavos: valor,
+    data,
+    pendente: t.status === "PENDING",
+    tipo: valor > 0 ? "estorno" : "normal",
+    conta_id: null,
+    cartao_id: ctx.cartaoId,
+    fatura_do_banco: vencimento !== null,
+    vencimento_fatura: vencimento,
+    fatura_cartao_id: null,
+    parcela_numero: parcelado ? numero : null,
+    parcela_total: parcelado ? total : null,
+    compra_id: null,
+    chave_compra: parcelado ? `${ctx.cartaoId}|${data}|${total}|${normalizarDescricao(descricao)}` : undefined,
+  };
+}
+
+/** Tira "03/10", "PARC 3 DE 10" etc. para as parcelas de uma compra terem a mesma chave. */
+export function normalizarDescricao(d: string): string {
+  return d
+    .toLowerCase()
+    .replace(/\bparc(ela)?\.?\s*\d{1,2}\s*(\/|de)\s*\d{1,2}\b/g, "")
+    .replace(/\b\d{1,2}\s*\/\s*\d{1,2}\b/g, "")
+    .replace(/[^a-z0-9à-ú]+/g, " ")
+    .trim();
+}
+
+function uuidDe(texto: string): string {
+  const h = createHash("sha256").update(texto).digest("hex");
+  // Formato UUID (versão 5-like) a partir do hash: estável entre sincronizações.
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+/**
+ * Liga as parcelas de uma mesma compra (mesmo compra_id). O Pluggy não dá um id de compra;
+ * agrupamos por cartão + data da compra + nº de parcelas + descrição. Se duas compras iguais
+ * no mesmo dia repetirem o número da parcela, viram compras separadas.
+ */
+export function agruparParcelas(linhas: LinhaImportada[]): LinhaImportada[] {
+  const grupos = new Map<string, LinhaImportada[]>();
+  for (const l of linhas) {
+    if (!l.chave_compra) continue;
+    const g = grupos.get(l.chave_compra) ?? [];
+    g.push(l);
+    grupos.set(l.chave_compra, g);
+  }
+  for (const [chave, grupo] of grupos) {
+    const vistos = new Map<number, number>();
+    for (const l of [...grupo].sort((a, b) => a.pluggy_transaction_id.localeCompare(b.pluggy_transaction_id))) {
+      const ordem = vistos.get(l.parcela_numero!) ?? 0;
+      vistos.set(l.parcela_numero!, ordem + 1);
+      l.compra_id = uuidDe(`${chave}|${ordem}`);
+    }
+  }
+  return linhas.map((l) => {
+    const copia = { ...l };
+    delete copia.chave_compra;
+    return copia;
+  });
+}
+
+export type CartaoParaPagamento = {
+  id: string;
+  nome: string;
+  conexao_id: string | null;
+  vencimentos: string[]; // vencimentos de faturas conhecidas ("YYYY-MM-DD")
+};
+
+/**
+ * Lançamento da conta corrente. Pagamento de fatura vira `pagamento_fatura` (ligado ao cartão
+ * e à fatura) quando dá para saber qual; senão `transferencia`. Os dois ficam fora das despesas.
+ */
+export function mapearTransacaoConta(
+  t: PluggyTransacao,
+  ctx: { contaId: string; conexaoId: string; cartoes: CartaoParaPagamento[] },
+): LinhaImportada | null {
+  const valor = valorComSinal(t);
+  if (valor === 0) return null;
+  const descricao = descricaoDe(t);
+  const base: LinhaImportada = {
+    pluggy_transaction_id: t.id,
+    descricao,
+    valor_centavos: valor,
+    data: dataLocal(t.date),
+    pendente: t.status === "PENDING",
+    tipo: "normal",
+    conta_id: ctx.contaId,
+    cartao_id: null,
+    fatura_do_banco: false,
+    vencimento_fatura: null,
+    fatura_cartao_id: null,
+    parcela_numero: null,
+    parcela_total: null,
+    compra_id: null,
+  };
+
+  const ehPagamento =
+    valor < 0 &&
+    ((t.operationType ?? "").toUpperCase().includes("FATURA") || PAGAMENTO_DE_FATURA_NA_CONTA.test(descricao));
+  if (!ehPagamento) return base;
+
+  const cartao = escolherCartao(descricao, ctx);
+  const vencimento = cartao ? faturaPaga(base.data, cartao.vencimentos) : null;
+  if (!cartao || !vencimento) return { ...base, tipo: "transferencia" };
+  return { ...base, tipo: "pagamento_fatura", fatura_cartao_id: cartao.id, vencimento_fatura: vencimento };
+}
+
+function escolherCartao(descricao: string, ctx: { conexaoId: string; cartoes: CartaoParaPagamento[] }) {
+  if (ctx.cartoes.length === 1) return ctx.cartoes[0];
+  const d = descricao.toLowerCase();
+  const peloNome = ctx.cartoes.filter((c) =>
+    c.nome.toLowerCase().split(/\s+/).some((p) => p.length >= 4 && d.includes(p)),
+  );
+  if (peloNome.length === 1) return peloNome[0];
+  const mesmoBanco = ctx.cartoes.filter((c) => c.conexao_id === ctx.conexaoId);
+  return mesmoBanco.length === 1 ? mesmoBanco[0] : null;
+}
+
+/** Fatura paga: a de vencimento mais próximo a partir de 10 dias antes do pagamento (até 45 dias depois). */
+export function faturaPaga(dataPagamento: string, vencimentos: string[]): string | null {
+  const t = Date.parse(`${dataPagamento}T00:00:00Z`);
+  const dia = 86400000;
+  const candidatos = vencimentos
+    .filter((v) => {
+      const d = Date.parse(`${v}T00:00:00Z`);
+      return d >= t - 10 * dia && d <= t + 45 * dia;
+    })
+    .sort();
+  return candidatos[0] ?? null;
+}

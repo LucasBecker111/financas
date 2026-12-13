@@ -16,10 +16,10 @@ const SUPABASE_FAKE = `
   $$;
   grant usage on schema auth to anon, authenticated;
   grant usage on schema public to anon, authenticated;
-  -- Como no Supabase: tabelas novas do schema public ficam acessíveis aos papéis da API,
+  -- Como nos projetos novos do Supabase: tabelas e funções novas NÃO ganham permissão
+  -- automática para os papéis da API. Cada migração concede o que for preciso (grant),
   -- e quem filtra as linhas é a segurança por linha (RLS).
-  alter default privileges in schema public grant all on tables to anon, authenticated;
-  alter default privileges in schema public grant all on functions to anon, authenticated;
+  alter default privileges in schema public revoke execute on functions from public;
 `;
 
 export const USUARIO_A = "00000000-0000-0000-0000-00000000000a";
