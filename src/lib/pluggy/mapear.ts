@@ -195,6 +195,8 @@ export type CartaoParaPagamento = {
   nome: string;
   conexao_id: string | null;
   vencimentos: string[]; // vencimentos de faturas conhecidas ("YYYY-MM-DD")
+  /** Valor de cada fatura conhecida (centavos, positivo = quanto se deve pagar). */
+  valores?: { vencimento: string; centavos: number }[];
 };
 
 /**
@@ -225,10 +227,17 @@ export function mapearTransacaoConta(
     compra_id: null,
   };
 
+  const operacao = (t.operationType ?? "").toUpperCase();
   const ehPagamento =
-    valor < 0 &&
-    ((t.operationType ?? "").toUpperCase().includes("FATURA") || PAGAMENTO_DE_FATURA_NA_CONTA.test(descricao));
-  if (!ehPagamento) return base;
+    valor < 0 && (operacao.includes("FATURA") || PAGAMENTO_DE_FATURA_NA_CONTA.test(descricao));
+  if (!ehPagamento) {
+    // "CARTAO" no Open Finance pode ser débito automático da fatura (ex.: "Débito automático Itau Black")
+    // ou compra no débito: só vira pagamento se o valor bater com uma fatura próxima.
+    const achado = valor < 0 && operacao === "CARTAO" ? faturaPeloValor(base.data, -valor, ctx) : null;
+    return achado
+      ? { ...base, tipo: "pagamento_fatura", fatura_cartao_id: achado.cartaoId, vencimento_fatura: achado.vencimento }
+      : base;
+  }
 
   const cartao = escolherCartao(descricao, ctx);
   const vencimento = cartao ? faturaPaga(base.data, cartao.vencimentos) : null;
@@ -245,6 +254,25 @@ function escolherCartao(descricao: string, ctx: { conexaoId: string; cartoes: Ca
   if (peloNome.length === 1) return peloNome[0];
   const mesmoBanco = ctx.cartoes.filter((c) => c.conexao_id === ctx.conexaoId);
   return mesmoBanco.length === 1 ? mesmoBanco[0] : null;
+}
+
+/**
+ * Fatura de valor igual ao pago, com vencimento na mesma janela de `faturaPaga`.
+ * Só responde se um único cartão tiver fatura assim (preferindo os do mesmo banco).
+ */
+export function faturaPeloValor(
+  dataPagamento: string,
+  centavos: number,
+  ctx: { conexaoId: string; cartoes: CartaoParaPagamento[] },
+): { cartaoId: string; vencimento: string } | null {
+  const achados = ctx.cartoes.flatMap((c) => {
+    const iguais = (c.valores ?? []).filter((f) => f.centavos === centavos).map((f) => f.vencimento);
+    const vencimento = faturaPaga(dataPagamento, iguais);
+    return vencimento ? [{ cartaoId: c.id, vencimento, mesmoBanco: c.conexao_id === ctx.conexaoId }] : [];
+  });
+  const doBanco = achados.filter((a) => a.mesmoBanco);
+  const unico = doBanco.length === 1 ? doBanco[0] : achados.length === 1 ? achados[0] : null;
+  return unico && { cartaoId: unico.cartaoId, vencimento: unico.vencimento };
 }
 
 /** Fatura paga: a de vencimento mais próximo a partir de 10 dias antes do pagamento (até 45 dias depois). */

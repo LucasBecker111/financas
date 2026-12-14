@@ -1,26 +1,169 @@
+/*
+ * Tema adaptado do Securo (github.com/securo-finance/securo, AGPL-3.0),
+ * frontend/src/index.css — ver THIRD_PARTY_NOTICES.md.
+ */
 @import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #f8f9fb;
+  --foreground: #0f172a;
+  --card: #ffffff;
+  --card-foreground: #0f172a;
+  --popover: #ffffff;
+  --popover-foreground: #0f172a;
+  --primary: #6366f1;
+  --primary-foreground: #ffffff;
+  --secondary: #f1f5f9;
+  --secondary-foreground: #0f172a;
+  --muted: #f1f5f9;
+  --muted-foreground: #64748b;
+  --accent: #eef2ff;
+  --accent-foreground: #4f46e5;
+  --destructive: #f43f5e;
+  --destructive-foreground: #ffffff;
+  --border: #e8ecf1;
+  --input: #e8ecf1;
+  --ring: #6366f1;
+  --radius: 0.625rem;
+  --chart-1: #6366f1;
+  --chart-2: #f59e0b;
+  --chart-3: #10b981;
+  --chart-4: #ec4899;
+  --chart-5: #0ea5e9;
+  --chart-muted: #94a3b8;
+  /* Dinheiro que entra e que sai, onde um gráfico os desenha. */
+  --chart-income: #10b981;
+  --chart-expense: #f43f5e;
+  /* Série única dos gráficos (saldo): o índigo do tema. */
+  --serie-1: #6366f1;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #0f172a;
+  --sidebar-primary: #6366f1;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #f1f5f9;
+  --sidebar-accent-foreground: #4f46e5;
+  --sidebar-border: #e8ecf1;
+  --sidebar-ring: #6366f1;
+  --sidebar-muted: #64748b;
+}
+
+.dark {
+  --background: #0c0d12;
+  --foreground: #f0f0f5;
+  --card: #16171f;
+  --card-foreground: #f0f0f5;
+  --popover: #16171f;
+  --popover-foreground: #f0f0f5;
+  --primary: #818cf8;
+  --primary-foreground: #ffffff;
+  --secondary: #252836;
+  --secondary-foreground: #f0f0f5;
+  --muted: #252836;
+  --muted-foreground: #8a8f9e;
+  --accent: #1e1b4b;
+  --accent-foreground: #a5b4fc;
+  --destructive: #fb7185;
+  --destructive-foreground: #0c0d12;
+  --border: #2a2d3a;
+  --input: #2a2d3a;
+  --ring: #818cf8;
+  --serie-1: #818cf8;
+  --sidebar: #16171f;
+  --sidebar-foreground: #f0f0f5;
+  --sidebar-primary: #818cf8;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #252836;
+  --sidebar-accent-foreground: #a5b4fc;
+  --sidebar-border: #2a2d3a;
+  --sidebar-ring: #818cf8;
+  --sidebar-muted: #8a8f9e;
 }
 
 @theme inline {
+  --font-sans: var(--font-geist), "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 12px);
+  --radius-4xl: calc(var(--radius) + 16px);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
-  --font-mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-muted: var(--chart-muted);
+  --color-chart-income: var(--chart-income);
+  --color-chart-expense: var(--chart-expense);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-muted: var(--sidebar-muted);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground font-sans;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.035em;
+  }
+  /* Reserva o espaço da barra de rolagem: páginas curtas não "pulam" para o lado. */
+  html {
+    scrollbar-gutter: stable;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-sans);
+/* O Radix compensa a barra de rolagem ao abrir um menu; com o espaço já reservado, seria em dobro. */
+@supports (scrollbar-gutter: stable) {
+  html body[data-scroll-locked] {
+    margin-right: 0 !important;
+  }
+}
+
+/* O recharts ganha foco ao clicar e desenha um contorno em volta do gráfico inteiro. */
+.recharts-wrapper:focus,
+.recharts-wrapper:focus-visible,
+.recharts-surface:focus,
+.recharts-surface:focus-visible,
+.recharts-wrapper *:focus,
+.recharts-wrapper *:focus-visible {
+  outline: none;
 }

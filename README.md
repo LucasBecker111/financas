@@ -22,10 +22,10 @@ App de finanças pessoais (uso próprio). Next.js 16 + Supabase. Regras de negó
 
 1. Em [meu.pluggy.ai](https://meu.pluggy.ai), crie a conta e conecte cada banco (até 5).
 2. Em [dashboard.pluggy.ai](https://dashboard.pluggy.ai), com a **mesma conta**: Applications → sua aplicação → copie **Client ID** e **Client Secret** para o `.env.local` (`PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET`). O secret vence em 180 dias.
-3. Ainda na aplicação: **Demo → Connect Account → MeuPluggy** (não o banco direto) e entre com a conta do Meu Pluggy.
-4. Em **Connected Items**, copie o **itemId** de cada banco e cole no app, em **Conexões**. Depois clique em **Sincronizar agora**.
+3. No app, em **Conexões**, clique em **Conectar banco**: abre a janela oficial do Pluggy no conector **MeuPluggy**; entre com a conta do Meu Pluggy e autorize. O app salva o banco e já sincroniza.
+   - Alternativa: no dashboard, **Demo → Connect Account → MeuPluggy**, copie o **itemId** em **Connected Items** e cole no campo da tela Conexões.
 
-O Meu Pluggy atualiza os dados a cada 24 h; a autorização vence em 1 ano (refaça o passo 3 e cole o novo itemId). Evite reconectar o mesmo banco várias vezes: o Open Finance limita a 4 buscas de histórico por mês.
+O Meu Pluggy atualiza os dados a cada 24 h; use **Sincronizar agora** para trazer o que mudou. A autorização vence em 1 ano (refaça o passo 3). Evite reconectar o mesmo banco várias vezes: o Open Finance limita a 4 buscas de histórico por mês.
 
 ## Rodar
 

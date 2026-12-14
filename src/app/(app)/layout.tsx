@@ -1,33 +1,53 @@
-import Link from "next/link";
+// Moldura das telas com login: menu lateral fixo, barra superior translúcida e conteúdo centrado.
+// Formato adaptado do Securo (AGPL-3.0), frontend/src/components/app-layout.tsx — ver THIRD_PARTY_NOTICES.md.
+import { LogOutIcon } from "lucide-react";
+import { BotaoTema } from "@/components/tema";
 import { sair } from "../login/actions";
+import { Logo, MenuLateral } from "./menu-lateral";
+import { MenuCelular } from "./menu-celular";
 
-const links = [
-  { href: "/", texto: "Início" },
-  { href: "/lancamentos", texto: "Lançamentos" },
-  { href: "/faturas", texto: "Faturas" },
-  { href: "/contas-e-cartoes", texto: "Contas e cartões" },
-  { href: "/conexoes", texto: "Conexões" },
-] as const;
+const botaoRedondo =
+  "inline-flex size-9 items-center justify-center rounded-full border border-border/60 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground";
+
+function Acoes() {
+  return (
+    <div className="flex shrink-0 items-center gap-2">
+      <BotaoTema className={botaoRedondo} />
+      <form action={sair}>
+        <button type="submit" title="Sair" aria-label="Sair" className={botaoRedondo}>
+          <LogOutIcon size={16} />
+        </button>
+      </form>
+    </div>
+  );
+}
 
 export default function AppLayout({ children }: LayoutProps<"/">) {
   return (
-    <div className="flex min-h-full flex-col">
-      <header className="border-b border-neutral-200 dark:border-neutral-800">
-        <nav className="mx-auto flex w-full max-w-4xl flex-wrap items-center gap-x-5 gap-y-2 px-4 py-3 text-sm">
-          <span className="font-semibold">Finanças</span>
-          {links.map((l) => (
-            <Link key={l.href} href={l.href} className="hover:underline">
-              {l.texto}
-            </Link>
-          ))}
-          <form action={sair} className="ml-auto">
-            <button type="submit" className="text-neutral-500 hover:underline">
-              Sair
-            </button>
-          </form>
-        </nav>
+    <div className="min-h-dvh bg-background">
+      {/* Celular: topo com o botão do menu (gaveta) */}
+      <header className="sticky top-0 z-40 flex h-14 items-center gap-3 border-b border-sidebar-border bg-sidebar px-4 lg:hidden">
+        <MenuCelular>
+          <MenuLateral />
+        </MenuCelular>
+        <Logo />
+        <div className="ms-auto">
+          <Acoes />
+        </div>
       </header>
-      <main className="mx-auto w-full max-w-4xl flex-1 space-y-6 px-4 py-6">{children}</main>
+
+      <aside className="fixed inset-y-0 start-0 z-50 hidden w-60 flex-col border-e border-sidebar-border bg-sidebar lg:flex">
+        <MenuLateral />
+      </aside>
+
+      <main className="min-h-dvh min-w-0 overflow-x-clip lg:ms-60">
+        <div className="z-30 hidden border-b border-border/60 bg-background/80 backdrop-blur supports-[backdrop-filter]:bg-background/65 lg:sticky lg:top-0 lg:block">
+          <div className="mx-auto flex h-16 max-w-7xl items-center justify-end gap-3 px-6">
+            <Acoes />
+          </div>
+        </div>
+        <div className="mx-auto max-w-7xl p-4 sm:p-6">{children}</div>
+      </main>
     </div>
   );
 }

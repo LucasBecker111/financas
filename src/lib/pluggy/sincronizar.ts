@@ -82,7 +82,7 @@ export async function sincronizarConexao(
     if (expirou) throw new ErroPluggy("A autorização do Meu Pluggy venceu.", 0);
 
     const contasPluggy = await buscarContas(conexao.pluggy_item_id);
-    const vencimentosDoBanco = new Map<string, string[]>(); // cartao_id -> vencimentos
+    const faturasDoBanco = new Map<string, { vencimento: string; centavos: number }[]>(); // por cartao_id
 
     // 1) Cartões primeiro: os pagamentos de fatura na conta precisam deles.
     const nomeDoCartao = await nomeador(supabase, "cartoes");
@@ -113,7 +113,10 @@ export async function sincronizarConexao(
       resumo.cartoes++;
 
       const vencimentoPorFatura = new Map(faturas.map((f) => [f.id, f.dueDate]));
-      vencimentosDoBanco.set(cartao.id, faturas.map((f) => dataLocal(f.dueDate)));
+      faturasDoBanco.set(
+        cartao.id,
+        faturas.map((f) => ({ vencimento: dataLocal(f.dueDate), centavos: centavos(f.totalAmount ?? 0) })),
+      );
       const linhas = agruparParcelas(
         (await buscarTransacoes(acc.id))
           .map((t) => mapearTransacaoCartao(t, { cartaoId: cartao.id, vencimentoPorFatura }))
@@ -125,7 +128,7 @@ export async function sincronizarConexao(
     }
 
     // 2) Contas: pagamentos de fatura ligados aos cartões (deste e de outros bancos).
-    const cartoes = await cartoesParaPagamento(supabase, vencimentosDoBanco);
+    const cartoes = await cartoesParaPagamento(supabase, faturasDoBanco);
     const nomeDaContaNoApp = await nomeador(supabase, "contas");
     for (const acc of contasPluggy.filter((a) => a.type !== "CREDIT")) {
       const nome = nomeDaContaNoApp(acc);
@@ -173,23 +176,27 @@ export async function sincronizarConexao(
 
 async function cartoesParaPagamento(
   supabase: SupabaseClient,
-  vencimentosDoBanco: Map<string, string[]>,
+  faturasDoBanco: Map<string, { vencimento: string; centavos: number }[]>,
 ): Promise<CartaoParaPagamento[]> {
   const [{ data: cartoes }, { data: faturas }] = await Promise.all([
     supabase.from("cartoes").select("id, nome, conexao_id"),
-    supabase.from("faturas").select("cartao_id, vencimento"),
+    supabase.from("faturas").select("cartao_id, vencimento, total_centavos"),
   ]);
-  return (cartoes ?? []).map((c) => ({
-    id: c.id,
-    nome: c.nome,
-    conexao_id: c.conexao_id,
-    vencimentos: [
-      ...new Set([
-        ...(vencimentosDoBanco.get(c.id) ?? []),
-        ...(faturas ?? []).filter((f) => f.cartao_id === c.id).map((f) => f.vencimento as string),
-      ]),
-    ],
-  }));
+  return (cartoes ?? []).map((c) => {
+    // Valor de cada fatura: o informado pelo banco; senão o total das compras no app (negativo -> a pagar).
+    const valores = new Map<string, number>();
+    for (const f of (faturas ?? []).filter((f) => f.cartao_id === c.id)) {
+      valores.set(f.vencimento as string, -Number(f.total_centavos));
+    }
+    for (const f of faturasDoBanco.get(c.id) ?? []) valores.set(f.vencimento, f.centavos);
+    return {
+      id: c.id,
+      nome: c.nome,
+      conexao_id: c.conexao_id,
+      vencimentos: [...valores.keys()],
+      valores: [...valores].map(([vencimento, centavos]) => ({ vencimento, centavos })),
+    };
+  });
 }
 
 /**

@@ -120,6 +120,39 @@ async function get<T>(caminho: string): Promise<T> {
   return (await r.json()) as T;
 }
 
+async function post<T>(caminho: string, corpo: unknown): Promise<T> {
+  const r = await fetch(`${BASE}${caminho}`, {
+    method: "POST",
+    headers: { "X-API-KEY": await apiKey(), "Content-Type": "application/json" },
+    body: JSON.stringify(corpo),
+    cache: "no-store",
+  });
+  if (!r.ok) {
+    const resp = await r.json().catch(() => ({}));
+    if (r.status === 401) chave = null;
+    throw new ErroPluggy(`Pluggy respondeu ${r.status}${resp?.message ? `: ${resp.message}` : ""}`, r.status, resp?.code);
+  }
+  return (await r.json()) as T;
+}
+
+/**
+ * Chave temporária (30 min) para abrir a janela do Pluggy Connect no navegador.
+ * Não dá acesso às credenciais; `clientUserId` é o id do usuário no app (sem dados pessoais).
+ */
+export async function criarConnectToken(clientUserId: string): Promise<string> {
+  const r = await post<{ accessToken: string }>("/connect_token", {
+    options: { clientUserId, avoidDuplicates: true },
+  });
+  return r.accessToken;
+}
+
+/** Id do conector "MeuPluggy" (para a janela abrir direto nele); null se não achar. */
+export async function idDoMeuPluggy(): Promise<number | null> {
+  const r = await get<{ results: { id: number; name: string }[] }>(`/connectors?name=${encodeURIComponent("MeuPluggy")}`);
+  const achado = r.results.find((c) => c.name.replace(/\s/g, "").toLowerCase() === "meupluggy");
+  return achado?.id ?? null;
+}
+
 /** Lê todas as páginas de um endpoint paginado por número de página. */
 async function todasAsPaginas<T>(caminho: string): Promise<T[]> {
   const sep = caminho.includes("?") ? "&" : "?";

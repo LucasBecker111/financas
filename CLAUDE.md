@@ -25,6 +25,7 @@
   - Crédito no cartão = estorno; o "pagamento recebido" no extrato do cartão **não** é importado (o pagamento é registrado na conta).
   - Pagamento de fatura na conta: vira `pagamento_fatura` quando dá para saber o cartão e a fatura; senão `transferencia` (as duas ficam fora de receitas/despesas).
   - Sincronizar = reler tudo e reconciliar pelo `pluggy_transaction_id`; apaga só importados que o banco não lista mais; compra movida à mão mantém a fatura. Saldo inicial da conta é ajustado para o saldo do app bater com o do banco.
+  - Conectar banco: botão com o Pluggy Connect (`pluggy-connect-sdk`), abrindo no conector MeuPluggy; o servidor cria o connect token (30 min) e o navegador só recebe esse token. Colar o itemId à mão continua como alternativa.
   - Credenciais `PLUGGY_CLIENT_ID`/`PLUGGY_CLIENT_SECRET` só no `.env.local`, sem `NEXT_PUBLIC_`; o cliente da API importa `server-only`. Transações só pelo `GET /v2/transactions` (o antigo foi desligado).
 - **Situação da fatura**: aberta (até o fechamento), fechada, paga em parte, paga ou atrasada (`situacaoFatura` em `src/lib/fatura.ts`). "Hoje" é sempre no horário de Brasília (`src/lib/datas.ts`).
 

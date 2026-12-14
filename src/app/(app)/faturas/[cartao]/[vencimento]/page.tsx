@@ -1,6 +1,8 @@
+// Detalhe da fatura, no formato de cartões do Securo (AGPL-3.0) — ver THIRD_PARTY_NOTICES.md.
 import { Suspense, type ReactNode } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { CheckIcon, ChevronLeftIcon } from "lucide-react";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { exigirUsuario } from "@/lib/supabase/acesso";
 import { dataBr, ehData, hoje } from "@/lib/datas";
@@ -8,12 +10,14 @@ import { faturaComVencimentoEm } from "@/lib/fatura";
 import { comSituacao, COLUNAS_FATURA, type FaturaLinha } from "@/lib/faturas";
 import { COLUNAS_LANCAMENTO, type LancamentoLinha } from "@/lib/lancamentos";
 import { AvisoConfig } from "../../../../aviso-config";
-import { Campo, Mensagens, Selo, Valor, botao, campo, cartaoUi } from "@/components/ui";
+import { Cabecalho, CartaoPainel, Campo, Etiqueta, Mensagens, Selo, botao, campo, tituloDoMes } from "@/components/comum";
+import { formatarReais } from "@/lib/dinheiro";
+import { cn } from "@/lib/utils";
 import { pagarFatura } from "../../acoes";
 
 export default function Pagina(props: PageProps<"/faturas/[cartao]/[vencimento]">) {
   return (
-    <Suspense fallback={<p className="text-sm text-neutral-500">Carregando…</p>}>
+    <Suspense fallback={<p className="text-sm text-muted-foreground">Carregando…</p>}>
       <Conteudo params={props.params} searchParams={props.searchParams} />
     </Suspense>
   );
@@ -78,115 +82,164 @@ async function Conteudo({
   const nomeConta = new Map(contas.map((c) => [c.id, c.nome]));
   const falta = (fatura.faltaCentavos / 100).toFixed(2).replace(".", ",");
 
+  const totalCompras = Math.max(0, -fatura.total_centavos);
+
   return (
     <>
-      <Link href={`/faturas?cartao=${cartao.id}`} className="text-sm hover:underline">
-        ← Faturas do {cartao.nome}
+      <Link
+        href={`/faturas?cartao=${cartao.id}`}
+        className="mb-3 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+      >
+        <ChevronLeftIcon className="size-3.5" /> Faturas do {cartao.nome}
       </Link>
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-semibold">
-          {cartao.nome} · vence {dataBr(vencimento)}
-        </h1>
-        <Selo situacao={fatura.situacao} />
-      </div>
-      <Mensagens erro={sp.erro} ok={sp.ok} />
+      <Cabecalho
+        secao={cartao.nome}
+        titulo={`Fatura de ${tituloDoMes(vencimento.slice(0, 7))}`}
+        acao={<Selo situacao={fatura.situacao} />}
+      />
+      <div className="space-y-5">
+        <Mensagens erro={sp.erro} ok={sp.ok} />
 
-      <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-        <Info rotulo="Fechamento">{dataBr(fatura.fechamento)}</Info>
-        <Info rotulo="Total">
-          <Valor centavos={fatura.total_centavos} />
-        </Info>
-        <Info rotulo="Pago">
-          <Valor centavos={fatura.pago_centavos} />
-        </Info>
-        <Info rotulo="Falta pagar">
-          <Valor centavos={-fatura.faltaCentavos} />
-        </Info>
-      </div>
-
-      <section className="space-y-2">
-        <h2 className="font-medium">Compras e estornos</h2>
-        {compras.length ? (
-          <ul className="divide-y divide-neutral-200 text-sm dark:divide-neutral-800">
-            {compras.map((l) => (
-              <li key={l.id} className="flex justify-between gap-3 py-2">
-                <span>
-                  <span className="tabular-nums text-neutral-500">{dataBr(l.data)}</span>{" "}
-                  <Link href={`/lancamentos/${l.id}`} className="hover:underline">
-                    {l.descricao}
-                  </Link>
-                  {l.parcela_total && (
-                    <span className="text-neutral-500">
-                      {" "}
-                      ({l.parcela_numero}/{l.parcela_total})
-                    </span>
-                  )}
-                  {l.fatura_manual && <span className="text-xs text-neutral-500"> movida à mão</span>}
+        <div className="@container rounded-xl border border-border bg-card px-5 py-4 shadow-sm">
+          <div className="grid grid-cols-2 gap-x-5 gap-y-4 @xl:grid-cols-4">
+            <Info rotulo="Fechamento">
+              <span className="tabular-nums">{dataBr(fatura.fechamento)}</span>
+            </Info>
+            <Info rotulo="Vencimento" divisoria>
+              <span className="tabular-nums">{dataBr(vencimento)}</span>
+            </Info>
+            <Info rotulo="Total da fatura" divisoria>
+              <span className="tabular-nums">{formatarReais(totalCompras)}</span>
+              {fatura.pago_centavos > 0 && (
+                <span className="mt-1 block text-xs font-normal text-muted-foreground">
+                  pago {formatarReais(fatura.pago_centavos)}
                 </span>
-                <Valor centavos={Number(l.valor_centavos)} />
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-sm text-neutral-500">Nenhuma compra nesta fatura.</p>
-        )}
-      </section>
+              )}
+            </Info>
+            <Info rotulo="Falta pagar" divisoria>
+              <span className={cn("tabular-nums", fatura.faltaCentavos > 0 ? "text-rose-500" : "text-emerald-600 dark:text-emerald-400")}>
+                {formatarReais(fatura.faltaCentavos)}
+              </span>
+            </Info>
+          </div>
+        </div>
 
-      <section className="space-y-2">
-        <h2 className="font-medium">Pagamentos</h2>
-        {pagamentos.length > 0 && (
-          <ul className="divide-y divide-neutral-200 text-sm dark:divide-neutral-800">
-            {pagamentos.map((p) => (
-              <li key={p.id} className="flex justify-between gap-3 py-2">
-                <span>
-                  <span className="tabular-nums text-neutral-500">{dataBr(p.data)}</span>{" "}
-                  <Link href={`/lancamentos/${p.id}`} className="hover:underline">
-                    {p.descricao}
-                  </Link>{" "}
-                  <span className="text-neutral-500">({nomeConta.get(p.conta_id ?? "")})</span>
-                </span>
-                <Valor centavos={-Number(p.valor_centavos)} />
-              </li>
-            ))}
-          </ul>
-        )}
-        {contas.length ? (
-          <form
-            action={pagarFatura.bind(null, cartao.id, vencimento)}
-            className={`${cartaoUi} grid gap-3 sm:grid-cols-4`}
-          >
-            <Campo rotulo="Conta">
-              <select name="conta_id" defaultValue={cartao.conta_pagamento_id ?? contas[0].id} className={campo}>
-                {contas.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.nome}
-                  </option>
-                ))}
-              </select>
-            </Campo>
-            <Campo rotulo="Valor (R$)">
-              <input name="valor" required defaultValue={fatura.faltaCentavos ? falta : ""} className={campo} inputMode="decimal" />
-            </Campo>
-            <Campo rotulo="Data do pagamento">
-              <input name="data" type="date" required defaultValue={dataHoje} className={campo} />
-            </Campo>
-            <div className="flex items-end">
-              <button className={botao}>Registrar pagamento</button>
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          <div className="self-start overflow-hidden rounded-xl border border-border bg-card shadow-sm lg:col-span-7">
+            <div className="flex items-center justify-between border-b border-border px-5 py-4">
+              <p className="text-sm font-semibold">Compras e estornos</p>
+              <span className="text-xs text-muted-foreground tabular-nums">{compras.length}</span>
             </div>
-          </form>
-        ) : (
-          <p className="text-sm text-neutral-500">Cadastre uma conta para registrar pagamentos.</p>
-        )}
-      </section>
+            {compras.length ? (
+              <ul>
+                {compras.map((l) => (
+                  <li key={l.id} className="relative flex items-center gap-3 border-b border-border px-5 py-2.5 transition-colors last:border-0 hover:bg-muted">
+                    <span className="w-12 shrink-0 text-xs text-muted-foreground tabular-nums">{dataBr(l.data).slice(0, 5)}</span>
+                    <div className="min-w-0 flex-1">
+                      <Link href={`/lancamentos/${l.id}`} className="block truncate text-sm font-semibold after:absolute after:inset-0">
+                        {l.descricao}
+                      </Link>
+                      {(l.parcela_total || l.fatura_manual || l.tipo === "estorno") && (
+                        <div className="mt-0.5 flex flex-wrap gap-1.5">
+                          {l.parcela_total && (
+                            <Etiqueta cor="ambar">
+                              {l.parcela_numero}/{l.parcela_total}
+                            </Etiqueta>
+                          )}
+                          {l.tipo === "estorno" && <Etiqueta cor="verde">estorno</Etiqueta>}
+                          {l.fatura_manual && <Etiqueta cor="violeta">movida à mão</Etiqueta>}
+                        </div>
+                      )}
+                    </div>
+                    <span
+                      className={cn(
+                        "shrink-0 text-sm font-bold tabular-nums",
+                        Number(l.valor_centavos) > 0 && "text-emerald-600 dark:text-emerald-400",
+                      )}
+                    >
+                      {Number(l.valor_centavos) > 0 ? "+" : ""}
+                      {formatarReais(Number(l.valor_centavos))}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="py-12 text-center text-sm text-muted-foreground">Nenhuma compra nesta fatura.</p>
+            )}
+          </div>
+
+          <div className="space-y-5 lg:col-span-5">
+            <CartaoPainel titulo="Pagamentos">
+              {pagamentos.length ? (
+                <ul className="space-y-2.5">
+                  {pagamentos.map((p) => (
+                    <li key={p.id} className="flex items-center gap-2.5">
+                      <span className="grid size-7 shrink-0 place-items-center rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                        <CheckIcon className="size-3.5" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <Link href={`/lancamentos/${p.id}`} className="block truncate text-sm font-medium hover:underline">
+                          {p.descricao}
+                        </Link>
+                        <span className="block text-xs text-muted-foreground">
+                          {dataBr(p.data)} · {nomeConta.get(p.conta_id ?? "")}
+                        </span>
+                      </div>
+                      <span className="text-sm font-semibold tabular-nums">{formatarReais(-Number(p.valor_centavos))}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-muted-foreground">Nenhum pagamento registrado.</p>
+              )}
+            </CartaoPainel>
+
+            <CartaoPainel titulo="Registrar pagamento">
+              {contas.length ? (
+                <form action={pagarFatura.bind(null, cartao.id, vencimento)} className="grid gap-3 sm:grid-cols-2">
+                  <div className="sm:col-span-2">
+                    <Campo rotulo="Conta">
+                      <select name="conta_id" defaultValue={cartao.conta_pagamento_id ?? contas[0].id} className={campo}>
+                        {contas.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.nome}
+                          </option>
+                        ))}
+                      </select>
+                    </Campo>
+                  </div>
+                  <Campo rotulo="Valor (R$)">
+                    <input name="valor" required defaultValue={fatura.faltaCentavos ? falta : ""} className={campo} inputMode="decimal" />
+                  </Campo>
+                  <Campo rotulo="Data do pagamento">
+                    <input name="data" type="date" required defaultValue={dataHoje} className={campo} />
+                  </Campo>
+                  <div className="flex justify-end sm:col-span-2">
+                    <button className={botao}>Registrar pagamento</button>
+                  </div>
+                </form>
+              ) : (
+                <p className="text-sm text-muted-foreground">Cadastre uma conta para registrar pagamentos.</p>
+              )}
+            </CartaoPainel>
+          </div>
+        </div>
+      </div>
     </>
   );
 }
 
-function Info({ rotulo, children }: { rotulo: string; children: ReactNode }) {
+function Info({ rotulo, divisoria, children }: { rotulo: string; divisoria?: boolean; children: ReactNode }) {
   return (
-    <div className={cartaoUi}>
-      <div className="text-neutral-500">{rotulo}</div>
-      <div className="text-base">{children}</div>
+    <div
+      className={cn(
+        "relative min-w-0",
+        divisoria &&
+          "before:absolute before:-start-2.5 before:top-1.5 before:bottom-1.5 before:hidden before:w-px before:bg-border before:content-[''] @xl:before:block",
+      )}
+    >
+      <p className="mb-1 text-xs font-medium text-muted-foreground">{rotulo}</p>
+      <p className="text-xl font-bold">{children}</p>
     </div>
   );
 }

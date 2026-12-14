@@ -49,3 +49,9 @@ export function dataBr(data: string): string {
   const [a, m, d] = data.split("-");
   return `${d}/${m}/${a}`;
 }
+
+/** "Bom dia", "Boa tarde" ou "Boa noite", pela hora de Brasília. */
+export function saudacao(agora: Date = new Date()): string {
+  const hora = Number(new Intl.DateTimeFormat("en-US", { timeZone: FUSO, hour: "numeric", hourCycle: "h23" }).format(agora));
+  return hora < 5 ? "Boa noite" : hora < 12 ? "Bom dia" : hora < 18 ? "Boa tarde" : "Boa noite";
+}

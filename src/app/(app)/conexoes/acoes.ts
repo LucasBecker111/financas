@@ -2,15 +2,60 @@
 
 import { revalidatePath } from "next/cache";
 import { exigirUsuario, voltar } from "@/lib/supabase/acesso";
-import { pluggyConfigurado } from "@/lib/pluggy/api";
+import { criarConnectToken, idDoMeuPluggy, pluggyConfigurado } from "@/lib/pluggy/api";
 import { sincronizarConexao } from "@/lib/pluggy/sincronizar";
 
 const PAGINA = "/conexoes";
 
+const ITEM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Prepara a janela "Conectar banco": chave temporária do Pluggy e o conector MeuPluggy. */
+export async function prepararConexao(): Promise<
+  { token: string; conectorId: number | null } | { erro: string }
+> {
+  const { user } = await exigirUsuario();
+  if (!pluggyConfigurado()) {
+    return { erro: "Preencha PLUGGY_CLIENT_ID e PLUGGY_CLIENT_SECRET no .env.local e reinicie o app." };
+  }
+  try {
+    const [token, conectorId] = await Promise.all([criarConnectToken(user.id), idDoMeuPluggy().catch(() => null)]);
+    return { token, conectorId };
+  } catch (e) {
+    return { erro: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** Guarda os bancos que a janela do Pluggy conectou e já traz os dados deles. */
+export async function salvarBancosConectados(itemIds: string[]) {
+  const { supabase, user } = await exigirUsuario();
+  const validos = [...new Set(itemIds)].filter((id) => ITEM_ID.test(id));
+  if (!validos.length) voltar(PAGINA, { erro: "O Pluggy não devolveu nenhum banco conectado." });
+
+  for (const id of validos) {
+    const { error } = await supabase.from("conexoes").insert({ pluggy_item_id: id });
+    if (error && !error.message.includes("duplicate")) {
+      voltar(PAGINA, { erro: `Não foi possível salvar: ${error.message}` });
+    }
+  }
+  const { data: conexoes, error } = await supabase
+    .from("conexoes")
+    .select("id, pluggy_item_id")
+    .in("pluggy_item_id", validos);
+  if (error) voltar(PAGINA, { erro: error.message });
+
+  const resumos = [];
+  for (const c of conexoes) resumos.push(await sincronizarConexao(supabase, user.id, c));
+  revalidatePath("/", "layout");
+  const total = resumos.reduce((s, r) => s + r.importados, 0);
+  const texto = `${validos.length} banco(s) conectado(s). Sincronizado: ${total} lançamentos.`;
+  if (resumos.some((r) => r.erro)) voltar(PAGINA, { erro: `${texto} Houve erro (veja abaixo).` });
+  voltar(PAGINA, { ok: texto });
+}
+
 export async function adicionarConexao(f: FormData) {
   const { supabase } = await exigirUsuario();
   const itemId = String(f.get("item_id") ?? "").trim();
-  if (!/^[0-9a-f-]{36}$/i.test(itemId)) {
+  if (!ITEM_ID.test(itemId)) {
     voltar(PAGINA, { erro: "Esse não parece um itemId do Pluggy (formato 1a2b3c4d-....)." });
   }
   const { error } = await supabase.from("conexoes").insert({ pluggy_item_id: itemId });

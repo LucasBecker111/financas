@@ -192,3 +192,44 @@ describe("nome da conta no app", () => {
     assert.equal(nomeDaConta({ ...xp, subtype: null }, new Set(["Conta XP ••23-9"])), "Conta XP ••23-9 2");
   });
 });
+
+describe("débito automático da fatura (operationType CARTAO)", () => {
+  const cartao = {
+    id: "c-itau",
+    nome: "PERSONNALITE MULT BLACK PTS ••9141",
+    conexao_id: "x-itau",
+    vencimentos: ["2026-08-10", "2026-09-10"],
+    valores: [
+      { vencimento: "2026-08-10", centavos: 5000 },
+      { vencimento: "2026-09-10", centavos: 5000 },
+    ],
+  };
+  const ctx = { contaId: "conta", conexaoId: "x-itau", cartoes: [cartao] };
+  const debito = (p: Partial<PluggyTransacao>) =>
+    mapearTransacaoConta(
+      tx({ description: "Débito automático Itau Black 3111-6382", operationType: "CARTAO", amount: -50, ...p }),
+      ctx,
+    );
+
+  it("valor igual ao da fatura vira pagamento dessa fatura", () => {
+    const l = debito({ date: "2026-09-11T00:00:00.000Z" });
+    assert.equal(l?.tipo, "pagamento_fatura");
+    assert.equal(l?.fatura_cartao_id, "c-itau");
+    assert.equal(l?.vencimento_fatura, "2026-09-10");
+  });
+
+  it("valor diferente continua despesa comum (pode ser compra no débito)", () => {
+    const l = debito({ date: "2026-09-11T00:00:00.000Z", amount: -49.9 });
+    assert.equal(l?.tipo, "normal");
+    assert.equal(l?.fatura_cartao_id, null);
+  });
+
+  it("dois cartões de outros bancos com o mesmo valor: não chuta", () => {
+    const outro = { ...cartao, id: "c-2", conexao_id: "x-2" };
+    const l = mapearTransacaoConta(
+      tx({ description: "Débito automático", operationType: "CARTAO", amount: -50, date: "2026-09-11T00:00:00.000Z" }),
+      { contaId: "conta", conexaoId: "x-3", cartoes: [{ ...cartao, conexao_id: "x-1" }, outro] },
+    );
+    assert.equal(l?.tipo, "normal");
+  });
+});

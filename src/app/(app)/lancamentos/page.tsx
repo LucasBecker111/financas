@@ -1,20 +1,38 @@
+// Lançamentos do mês. Formato adaptado da lista de transações do Securo (AGPL-3.0),
+// frontend/src/pages/transactions.tsx e components/mobile-transaction-row.tsx — ver THIRD_PARTY_NOTICES.md.
 import { Suspense } from "react";
 import Link from "next/link";
+import { ArrowDownLeftIcon, ArrowLeftRightIcon, ArrowUpRightIcon, ClockIcon } from "lucide-react";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { exigirUsuario } from "@/lib/supabase/acesso";
-import { dataBr, ehMes, hoje, mesDe, nomeDoMes, somarMeses } from "@/lib/datas";
+import { dataBr, ehMes, hoje, mesDe } from "@/lib/datas";
+import { formatarReais } from "@/lib/dinheiro";
 import { AvisoConfig } from "../../aviso-config";
-import { Campo, Mensagens, Valor, botao, campo, cartaoUi } from "@/components/ui";
+import {
+  Cabecalho,
+  CartaoPainel,
+  Campo,
+  Etiqueta,
+  Mensagens,
+  SeletorDeMes,
+  botao,
+  campo,
+  tituloDoMes,
+} from "@/components/comum";
 import { COLUNAS_LANCAMENTO, contaNoResultado, resumo, type LancamentoLinha } from "@/lib/lancamentos";
+import { cn } from "@/lib/utils";
 import { criarLancamento } from "./acoes";
 
 export default function Pagina(props: PageProps<"/lancamentos">) {
   return (
-    <Suspense fallback={<p className="text-sm text-neutral-500">Carregando…</p>}>
+    <Suspense fallback={<p className="text-sm text-muted-foreground">Carregando…</p>}>
       <Conteudo searchParams={props.searchParams} />
     </Suspense>
   );
 }
+
+const divisoria =
+  "relative min-w-0 before:absolute before:-start-2.5 before:top-1.5 before:bottom-1.5 before:w-px before:bg-border before:content-['']";
 
 async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searchParams">) {
   const sp = await searchParams;
@@ -39,153 +57,215 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
   const nome = new Map([...contas, ...cartoes].map((c) => [c.id, c.nome]));
 
   const { entradas, saidas } = resumo(lancamentos);
+  const resultado = entradas + saidas;
   const dataPadrao = mesDe(dataHoje) === mes ? dataHoje : `${mes}-01`;
 
   return (
     <>
-      <div className="flex items-center justify-between">
-        <Link href={`/lancamentos?mes=${somarMeses(mes, -1)}`} className="text-sm hover:underline">
-          ← {nomeDoMes(somarMeses(mes, -1))}
-        </Link>
-        <h1 className="text-2xl font-semibold capitalize">{nomeDoMes(mes)}</h1>
-        <Link href={`/lancamentos?mes=${somarMeses(mes, 1)}`} className="text-sm hover:underline">
-          {nomeDoMes(somarMeses(mes, 1))} →
-        </Link>
+      <Cabecalho
+        secao="Lançamentos"
+        titulo={tituloDoMes(mes)}
+        acao={<SeletorDeMes mes={mes} href={(m) => `/lancamentos?mes=${m}`} />}
+      />
+      <div className="space-y-5">
+        <Mensagens erro={sp.erro} ok={sp.ok} />
+        {lancR.error && <Mensagens erro={`Não consegui ler o banco: ${lancR.error.message}`} />}
+
+        <div className="rounded-xl border border-border bg-card px-5 py-4 shadow-sm">
+          <div className="grid grid-cols-3 gap-x-5">
+            <div className="min-w-0">
+              <p className="mb-1 text-xs font-medium text-muted-foreground">Entradas</p>
+              <p className="text-lg font-bold text-emerald-600 tabular-nums sm:text-xl dark:text-emerald-400">
+                +{formatarReais(entradas)}
+              </p>
+            </div>
+            <div className={divisoria}>
+              <p className="mb-1 text-xs font-medium text-muted-foreground">Saídas</p>
+              <p className="text-lg font-bold text-rose-500 tabular-nums sm:text-xl">{formatarReais(saidas)}</p>
+            </div>
+            <div className={divisoria}>
+              <p className="mb-1 text-xs font-medium text-muted-foreground">Resultado</p>
+              <p className={cn("text-lg font-bold tabular-nums sm:text-xl", resultado < 0 ? "text-rose-500" : "text-foreground")}>
+                {resultado > 0 ? "+" : ""}
+                {formatarReais(resultado)}
+              </p>
+            </div>
+          </div>
+          <p className="mt-3 border-t border-border pt-3 text-xs text-muted-foreground">
+            Regime de caixa: compras no cartão contam no mês do vencimento da fatura. Pagamentos de fatura e
+            transferências aparecem na conta, mas não entram em entradas e saídas.
+          </p>
+        </div>
+
+        {contas.length + cartoes.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            Cadastre uma conta ou cartão em{" "}
+            <Link href="/contas-e-cartoes" className="text-primary hover:underline">
+              Contas e cartões
+            </Link>{" "}
+            para lançar.
+          </p>
+        ) : (
+          <div id="novo" className="scroll-mt-20">
+            <CartaoPainel titulo="Novo lançamento">
+              <form action={criarLancamento} className="grid gap-3 sm:grid-cols-6">
+                <input type="hidden" name="mes" value={mes} />
+                <Campo rotulo="Tipo">
+                  <select name="natureza" className={campo} defaultValue="despesa">
+                    <option value="despesa">Despesa</option>
+                    <option value="receita">Receita</option>
+                    <option value="estorno">Estorno (cartão)</option>
+                  </select>
+                </Campo>
+                <div className="sm:col-span-2">
+                  <Campo rotulo="Descrição">
+                    <input name="descricao" required className={campo} />
+                  </Campo>
+                </div>
+                <Campo rotulo="Valor (R$)">
+                  <input name="valor" required className={campo} inputMode="decimal" placeholder="0,00" />
+                </Campo>
+                <Campo rotulo="Data da compra">
+                  <input name="data" type="date" required defaultValue={dataPadrao} className={campo} />
+                </Campo>
+                <Campo rotulo="Parcelas">
+                  <input name="parcelas" type="number" min={1} max={48} defaultValue={1} className={campo} />
+                </Campo>
+                <div className="sm:col-span-5">
+                  <Campo rotulo="Conta ou cartão">
+                    <select name="onde" required className={campo}>
+                      {contas.length > 0 && (
+                        <optgroup label="Contas">
+                          {contas.map((c) => (
+                            <option key={c.id} value={`conta:${c.id}`}>
+                              {c.nome}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {cartoes.length > 0 && (
+                        <optgroup label="Cartões">
+                          {cartoes.map((c) => (
+                            <option key={c.id} value={`cartao:${c.id}`}>
+                              {c.nome}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                  </Campo>
+                </div>
+                <div className="flex items-end">
+                  <button className={`${botao} w-full`}>Lançar</button>
+                </div>
+              </form>
+            </CartaoPainel>
+          </div>
+        )}
+
+        <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+          <div className="flex items-center justify-between border-b border-border px-5 py-4">
+            <p className="text-sm font-semibold">Lançamentos do mês</p>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {lancamentos.length} {lancamentos.length === 1 ? "lançamento" : "lançamentos"}
+            </span>
+          </div>
+          {lancamentos.length ? (
+            <table className="w-full table-fixed text-sm">
+              <thead>
+                <tr className="border-b border-border text-xs text-muted-foreground">
+                  <th className="hidden w-28 py-3 ps-5 text-start font-medium sm:table-cell">Data</th>
+                  <th className="py-3 ps-5 text-start font-medium sm:ps-2">Descrição</th>
+                  <th className="hidden w-64 py-3 text-start font-medium md:table-cell">Onde</th>
+                  <th className="w-32 py-3 pe-5 text-end font-medium sm:w-36">Valor</th>
+                </tr>
+              </thead>
+              <tbody>
+                {lancamentos.map((l) => (
+                  <Linha key={l.id} l={l} mes={mes} onde={nome.get(l.conta_id ?? l.cartao_id ?? "") ?? ""} />
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p className="py-16 text-center text-sm text-muted-foreground">Nenhum lançamento neste mês.</p>
+          )}
+        </div>
       </div>
-
-      <Mensagens erro={sp.erro} ok={sp.ok} />
-      {lancR.error && <Mensagens erro={`Não consegui ler o banco: ${lancR.error.message}`} />}
-
-      <div className="grid grid-cols-3 gap-3 text-sm">
-        <div className={cartaoUi}>
-          <div className="text-neutral-500">Entradas</div>
-          <Valor centavos={entradas} className="text-lg" />
-        </div>
-        <div className={cartaoUi}>
-          <div className="text-neutral-500">Saídas</div>
-          <Valor centavos={saidas} className="text-lg" />
-        </div>
-        <div className={cartaoUi}>
-          <div className="text-neutral-500">Resultado</div>
-          <Valor centavos={entradas + saidas} className="text-lg" />
-        </div>
-      </div>
-      <p className="text-xs text-neutral-500">
-        Regime de caixa: compras no cartão aparecem no mês do vencimento da fatura. Pagamentos de fatura
-        aparecem na conta, mas não entram em saídas (as compras já contaram).
-      </p>
-
-      {contas.length + cartoes.length === 0 ? (
-        <p className="text-sm">
-          Cadastre uma conta ou cartão em <Link href="/contas-e-cartoes" className="underline">Contas e cartões</Link>{" "}
-          para lançar.
-        </p>
-      ) : (
-        <form action={criarLancamento} className={`${cartaoUi} grid gap-3 sm:grid-cols-6`}>
-          <input type="hidden" name="mes" value={mes} />
-          <Campo rotulo="Tipo">
-            <select name="natureza" className={campo} defaultValue="despesa">
-              <option value="despesa">Despesa</option>
-              <option value="receita">Receita</option>
-              <option value="estorno">Estorno (cartão)</option>
-            </select>
-          </Campo>
-          <div className="sm:col-span-2">
-            <Campo rotulo="Descrição">
-              <input name="descricao" required className={campo} />
-            </Campo>
-          </div>
-          <Campo rotulo="Valor (R$)">
-            <input name="valor" required className={campo} inputMode="decimal" placeholder="0,00" />
-          </Campo>
-          <Campo rotulo="Data da compra">
-            <input name="data" type="date" required defaultValue={dataPadrao} className={campo} />
-          </Campo>
-          <Campo rotulo="Parcelas">
-            <input name="parcelas" type="number" min={1} max={48} defaultValue={1} className={campo} />
-          </Campo>
-          <div className="sm:col-span-3">
-            <Campo rotulo="Conta ou cartão">
-              <select name="onde" required className={campo}>
-                {contas.length > 0 && (
-                  <optgroup label="Contas">
-                    {contas.map((c) => (
-                      <option key={c.id} value={`conta:${c.id}`}>
-                        {c.nome}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {cartoes.length > 0 && (
-                  <optgroup label="Cartões">
-                    {cartoes.map((c) => (
-                      <option key={c.id} value={`cartao:${c.id}`}>
-                        {c.nome}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-              </select>
-            </Campo>
-          </div>
-          <div className="flex items-end">
-            <button className={botao}>Lançar</button>
-          </div>
-        </form>
-      )}
-
-      {lancamentos.length ? (
-        <table className="w-full text-sm">
-          <thead className="text-left text-neutral-500">
-            <tr>
-              <th className="py-2 font-normal">Data</th>
-              <th className="font-normal">Descrição</th>
-              <th className="font-normal">Onde</th>
-              <th className="text-right font-normal">Valor</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
-            {lancamentos.map((l) => (
-              <tr key={l.id} className={contaNoResultado(l) ? "" : "text-neutral-500"}>
-                <td className="py-2 tabular-nums">{dataBr(l.data)}</td>
-                <td>
-                  <Link href={`/lancamentos/${l.id}?mes=${mes}`} className="hover:underline">
-                    {l.descricao}
-                  </Link>
-                  {l.parcela_total && (
-                    <span className="ml-1 text-neutral-500">
-                      ({l.parcela_numero}/{l.parcela_total})
-                    </span>
-                  )}
-                  {l.tipo === "estorno" && <span className="ml-1 text-xs text-neutral-500">estorno</span>}
-                  {l.pendente && <span className="ml-1 text-xs text-amber-600">pendente</span>}
-                  {l.tipo === "transferencia" && (
-                    <span className="ml-1 text-xs text-neutral-500">transferência</span>
-                  )}
-                  {l.tipo === "pagamento_fatura" && (
-                    <span className="ml-1 text-xs text-neutral-500">pagamento de fatura</span>
-                  )}
-                </td>
-                <td className="text-neutral-600 dark:text-neutral-400">
-                  {nome.get(l.conta_id ?? l.cartao_id ?? "")}
-                  {l.cartao_id && l.vencimento_fatura && (
-                    <span className="text-xs text-neutral-500">
-                      {" "}
-                      · fatura {dataBr(l.vencimento_fatura).slice(3)}
-                      {l.fatura_manual && " (movida)"}
-                    </span>
-                  )}
-                </td>
-                <td className="text-right">
-                  <Valor centavos={Number(l.valor_centavos)} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : (
-        <p className="text-sm text-neutral-500">Nenhum lançamento neste mês.</p>
-      )}
     </>
+  );
+}
+
+function Linha({ l, mes, onde }: { l: LancamentoLinha; mes: string; onde: string }) {
+  const valor = Number(l.valor_centavos);
+  const noResultado = contaNoResultado(l);
+  const Icone = !noResultado ? ArrowLeftRightIcon : valor >= 0 ? ArrowDownLeftIcon : ArrowUpRightIcon;
+  const corIcone = !noResultado
+    ? "bg-sky-500/10 text-sky-600 dark:text-sky-400"
+    : valor >= 0
+      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+      : "bg-rose-500/10 text-rose-500";
+  const fatura = l.cartao_id && l.vencimento_fatura ? `fatura ${dataBr(l.vencimento_fatura).slice(3)}` : null;
+
+  return (
+    <tr className="relative border-b border-border transition-colors last:border-0 hover:bg-muted">
+      <td className="hidden py-2.5 ps-5 text-muted-foreground tabular-nums sm:table-cell">{dataBr(l.data)}</td>
+      <td className="max-w-0 py-2.5 ps-5 sm:ps-2">
+        <div className="flex items-center gap-3">
+          <span className={cn("grid size-8 shrink-0 place-items-center rounded-full", corIcone)}>
+            <Icone className="size-4" />
+          </span>
+          <div className="min-w-0">
+            <Link
+              href={`/lancamentos/${l.id}?mes=${mes}`}
+              className="block truncate leading-tight font-semibold text-foreground after:absolute after:inset-0"
+            >
+              {l.descricao}
+            </Link>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <span className="truncate text-xs text-muted-foreground sm:hidden">{dataBr(l.data)} ·</span>
+              <span className="truncate text-xs text-muted-foreground md:hidden">{onde}</span>
+              {l.parcela_total && (
+                <Etiqueta cor="ambar">
+                  {l.parcela_numero}/{l.parcela_total}
+                </Etiqueta>
+              )}
+              {l.tipo === "estorno" && <Etiqueta cor="verde">estorno</Etiqueta>}
+              {l.tipo === "transferencia" && <Etiqueta>transferência</Etiqueta>}
+              {l.tipo === "pagamento_fatura" && <Etiqueta cor="primaria">pagamento de fatura</Etiqueta>}
+              {l.fatura_manual && <Etiqueta cor="violeta">fatura movida</Etiqueta>}
+              {l.pendente && (
+                <span
+                  className="inline-flex items-center justify-center rounded-full border border-amber-200 bg-amber-50 p-0.5 dark:border-amber-500/30 dark:bg-amber-500/10"
+                  title="Pendente"
+                >
+                  <ClockIcon size={12} className="text-amber-500" aria-label="Pendente" />
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      </td>
+      <td className="hidden max-w-0 py-2.5 md:table-cell">
+        <span className="block truncate text-muted-foreground" title={onde}>
+          {onde}
+        </span>
+        {fatura && <span className="block text-xs text-muted-foreground/70">{fatura}</span>}
+      </td>
+      <td className="py-2.5 pe-5 text-end">
+        <span
+          className={cn(
+            "font-bold tabular-nums",
+            !noResultado
+              ? "text-muted-foreground"
+              : valor < 0
+                ? "text-foreground"
+                : "text-emerald-600 dark:text-emerald-400",
+          )}
+        >
+          {valor > 0 ? "+" : ""}
+          {formatarReais(valor)}
+        </span>
+      </td>
+    </tr>
   );
 }
