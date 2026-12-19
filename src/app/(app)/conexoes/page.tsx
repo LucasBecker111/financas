@@ -10,6 +10,10 @@ import { AvisoConfig } from "../../aviso-config";
 import { Cabecalho, Campo, Etiqueta, Mensagens, botaoSecundario, campo } from "@/components/comum";
 import { cn } from "@/lib/utils";
 import { adicionarConexao, removerConexao, sincronizarTudo } from "./acoes";
+
+// Sincronizar todos os bancos leva de 30 a 90 s: na hospedagem (Vercel), as Server Actions
+// desta página podem rodar até 5 min (teto do plano gratuito).
+export const maxDuration = 300;
 import { ConectarBanco } from "./conectar-banco";
 
 export default function Pagina(props: PageProps<"/conexoes">) {
@@ -79,8 +83,8 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/conexoes">, "searchPa
 
         <div className="rounded-lg border border-primary/15 bg-accent px-4 py-3 text-sm text-accent-foreground">
           Os dados vêm do <strong>Meu Pluggy</strong> e se atualizam no banco a cada 24 horas; <em>Sincronizar agora</em>{" "}
-          traz o que mudou para o app. Para um banco novo: ligue-o em meu.pluggy.ai (aprovação no app do banco) e depois use{" "}
-          <em>Conectar banco</em>. O mesmo botão renova a autorização quando ela vencer (dura 1 ano).
+          traz o que mudou para o app. Para um banco novo: ligue-o em meu.pluggy.ai (aprovação no app do banco), marque-o em{" "}
+          <strong>Acesso à API</strong> e cole aqui o itemId que aparece em <em>Conexões na API</em>.
         </div>
 
         {conexoes.length ? (
