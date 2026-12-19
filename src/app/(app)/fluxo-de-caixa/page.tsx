@@ -9,7 +9,7 @@ import { exigirUsuario } from "@/lib/supabase/acesso";
 import { dataBr, ehMes, hoje, mesDe, nomeDoMes, somarMeses } from "@/lib/datas";
 import { resumo } from "@/lib/lancamentos";
 import { buscarTudo, carregarContas, fimDoMes, serieDeSaldo } from "@/lib/contas";
-import { COLUNAS_FATURA, comSituacao, type FaturaLinha } from "@/lib/faturas";
+import { COLUNAS_FATURA, comSituacaoGrupo, type FaturaLinha } from "@/lib/faturas";
 import { formatarReais } from "@/lib/dinheiro";
 import { AvisoConfig } from "../../aviso-config";
 import { Cabecalho, CartaoPainel, LinkCartao, Mensagens, SeletorDeMes, Selo, tituloDoMes } from "@/components/comum";
@@ -65,7 +65,7 @@ async function Painel({ searchParams }: Pick<PageProps<"/fluxo-de-caixa">, "sear
   const serie = inicio <= ate ? serieDeSaldo(saldoInicialTotal, movimentos, inicio, ate) : [];
   const variacao = serie.length ? serie[serie.length - 1].saldo - serie[0].saldo : 0;
 
-  const faturas = ((faturasR.data ?? []) as FaturaLinha[]).map((f) => comSituacao(f, dataHoje));
+  const faturas = comSituacaoGrupo((faturasR.data ?? []) as FaturaLinha[], dataHoje);
   const cartoes = resumoDosCartoes(faturas);
   const devido = cartoes.reduce((s, c) => s + c.devido, 0);
 
@@ -256,14 +256,15 @@ const PRIORIDADE = { atrasada: 0, fechada: 1, parcial: 2, aberta: 3, paga: 4 } a
  * Por cartão: quanto falta pagar (faturas fechadas, atrasadas ou pagas em parte, mais a aberta)
  * e a fatura que pede atenção primeiro.
  */
-function resumoDosCartoes(faturas: ReturnType<typeof comSituacao>[]) {
+function resumoDosCartoes(faturas: ReturnType<typeof comSituacaoGrupo>[number][]) {
   const porCartao = new Map<
     string,
     { id: string; nome: string; devido: number; situacao: string | null; vencimento: string | null; href: string; prioridade: number }
   >();
   for (const f of faturas) {
-    if (f.situacao === "paga") continue;
-    const falta = f.situacao === "aberta" ? Math.max(0, -f.total_centavos) : f.faltaCentavos;
+    // Adicional: o valor já está no titular (a fatura do banco é uma só).
+    if (f.situacao === "paga" || f.titular_id) continue;
+    const falta = f.situacao === "aberta" ? f.devidoCentavos : f.faltaCentavos;
     const c = porCartao.get(f.cartao_id) ?? {
       id: f.cartao_id,
       nome: f.cartao_nome,

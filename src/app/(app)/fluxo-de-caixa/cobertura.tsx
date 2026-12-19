@@ -5,7 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { dataBr, hoje, mesDe, nomeDoMes, somarMeses } from "@/lib/datas";
 import { formatarReais } from "@/lib/dinheiro";
 import { buscarTudo, carregarContas } from "@/lib/contas";
-import { COLUNAS_FATURA, comSituacao, type FaturaLinha } from "@/lib/faturas";
+import { COLUNAS_FATURA, comSituacaoGrupo, type FaturaLinha } from "@/lib/faturas";
 import { COLUNAS_CATEGORIA, type Categoria } from "@/lib/categorias";
 import { orcadoPorMes, type Orc } from "@/lib/orcamento";
 import { cobertura, comprometidoNoMes, restanteDoMes, visaoDoMes, type LancMes } from "@/lib/mes";
@@ -52,7 +52,7 @@ export async function CoberturaEAPagar({ supabase }: { supabase: SupabaseClient 
   const atual = visao(mesAtual);
   const seguinte = visao(proximo);
 
-  const faturas = ((faturasR.data ?? []) as FaturaLinha[]).map((f) => comSituacao(f, dataHoje));
+  const faturas = comSituacaoGrupo((faturasR.data ?? []) as FaturaLinha[], dataHoje);
   const devido = (f: (typeof faturas)[number]) => (f.situacao === "aberta" ? f.devidoCentavos : f.faltaCentavos);
   const faltaFaturasMesAtual = faturas
     .filter((f) => f.vencimento.startsWith(mesAtual) && f.vencimento >= dataHoje && f.situacao !== "paga")

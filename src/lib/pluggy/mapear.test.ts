@@ -10,9 +10,11 @@ import {
   nomeDaConta,
   normalizarDescricao,
   valorComSinal,
+  cartaoDaTransacao,
+  ajusteDaPrevisao,
   toleranciaPagamento,
 } from "./mapear.ts";
-import type { PluggyTransacao } from "./api.ts";
+import type { PluggyFatura, PluggyTransacao } from "./api.ts";
 
 const tx = (p: Partial<PluggyTransacao>): PluggyTransacao => ({
   id: "t1",
@@ -242,6 +244,24 @@ describe("débito automático da fatura (operationType CARTAO)", () => {
     assert.equal(toleranciaPagamento(5000), 5);
   });
 
+  it("boleto com o valor de uma fatura de outro banco vira pagamento dela", () => {
+    const caixa = { ...cartao, id: "c-caixa", conexao_id: "x-caixa", valores: [{ vencimento: "2026-12-05", centavos: 1780579 }], vencimentos: ["2026-12-05"] };
+    const boleto = (amount: number) =>
+      mapearTransacaoConta(
+        tx({
+          description: "PAGAMENTO DE BOLETO OUTROS BANCOS   CARTOES CAIXA VISA PF",
+          operationType: "BOLETO",
+          amount,
+          date: "2026-12-07T00:00:00.000Z",
+        }),
+        { contaId: "conta", conexaoId: "x-santander", cartoes: [caixa] },
+      );
+    assert.equal(boleto(-17805.79)?.tipo, "pagamento_fatura");
+    assert.equal(boleto(-17805.79)?.fatura_cartao_id, "c-caixa");
+    assert.equal(boleto(-17805.79)?.vencimento_fatura, "2026-12-05");
+    assert.equal(boleto(-120)?.tipo, "normal");
+  });
+
   it("dois cartões de outros bancos com o mesmo valor: não chuta", () => {
     const outro = { ...cartao, id: "c-2", conexao_id: "x-2" };
     const l = mapearTransacaoConta(
@@ -249,5 +269,35 @@ describe("débito automático da fatura (operationType CARTAO)", () => {
       { contaId: "conta", conexaoId: "x-3", cartoes: [{ ...cartao, conexao_id: "x-1" }, outro] },
     );
     assert.equal(l?.tipo, "normal");
+  });
+});
+
+describe("cartão adicional", () => {
+  const adicionais = new Map([["9622", "deborah"]]);
+  it("compra com o final do adicional vai para ele; o resto fica no titular", () => {
+    assert.equal(cartaoDaTransacao({ creditCardMetadata: { cardNumber: "9622" } }, "caixa", adicionais), "deborah");
+    assert.equal(cartaoDaTransacao({ creditCardMetadata: { cardNumber: "**** 9622" } }, "caixa", adicionais), "deborah");
+    assert.equal(cartaoDaTransacao({ creditCardMetadata: { cardNumber: "4757" } }, "caixa", adicionais), "caixa");
+    assert.equal(cartaoDaTransacao({ creditCardMetadata: { cardNumber: "0682" } }, "caixa", adicionais), "caixa");
+    assert.equal(cartaoDaTransacao({ creditCardMetadata: null }, "caixa", adicionais), "caixa");
+  });
+});
+
+describe("extrato do cartão da Caixa", () => {
+  const ctx = { cartaoId: "c1", vencimentoPorFatura: new Map<string, string>() };
+  it("ignora o saldo da fatura anterior", () => {
+    assert.equal(mapearTransacaoCartao(tx({ description: "TOTAL DA FATURA ANTERIOR", amount: 20710.79 }), ctx), null);
+  });
+  it("previsão no mês do fechamento: soma um mês para chegar ao vencimento", () => {
+    const fatura = { id: "b1", dueDate: "2026-12-05T00:00:00.000Z" } as PluggyFatura;
+    const conhecidas = [
+      tx({ creditCardMetadata: { billId: "b1", billForecastDate: "2026-11" } }),
+      tx({ creditCardMetadata: { billId: "b1", billForecastDate: "2026-11" } }),
+    ];
+    assert.equal(ajusteDaPrevisao(conhecidas, [fatura]), 1);
+    assert.equal(ajusteDaPrevisao([tx({ creditCardMetadata: { billId: "b1", billForecastDate: "2026-12" } })], [fatura]), 0);
+    assert.equal(ajusteDaPrevisao([], [fatura]), 0);
+    const aberta = mapearTransacaoCartao(tx({ creditCardMetadata: { billForecastDate: "2026-12" } }), { ...ctx, ajustePrevisao: 1 })!;
+    assert.equal(aberta.vencimento_fatura, "2027-01-01");
   });
 });

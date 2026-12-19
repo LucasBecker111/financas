@@ -52,6 +52,8 @@ export type PluggyTransacao = {
   status?: "POSTED" | "PENDING" | string;
   operationType?: string | null;
   creditCardMetadata?: {
+    /** Final do cartão que fez a compra (titular, adicional ou virtual). */
+    cardNumber?: string | null;
     installmentNumber?: number | null;
     totalInstallments?: number | null;
     purchaseDate?: string | null;

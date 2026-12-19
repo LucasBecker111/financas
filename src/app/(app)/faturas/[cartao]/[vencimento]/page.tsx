@@ -7,7 +7,7 @@ import { supabaseEnv } from "@/lib/supabase/env";
 import { exigirUsuario } from "@/lib/supabase/acesso";
 import { dataBr, ehData, hoje } from "@/lib/datas";
 import { faturaComVencimentoEm } from "@/lib/fatura";
-import { comSituacao, COLUNAS_FATURA, type FaturaLinha } from "@/lib/faturas";
+import { comSituacaoGrupo, COLUNAS_FATURA, type FaturaLinha } from "@/lib/faturas";
 import { COLUNAS_LANCAMENTO, type LancamentoLinha } from "@/lib/lancamentos";
 import { AvisoConfig } from "../../../../aviso-config";
 import { Cabecalho, CartaoPainel, Campo, Etiqueta, Mensagens, Selo, botao, campo, tituloDoMes } from "@/components/comum";
@@ -35,10 +35,11 @@ async function Conteudo({
   const [cartaoR, faturaR, comprasR, pagamentosR, contasR] = await Promise.all([
     supabase
       .from("cartoes")
-      .select("id, nome, dia_fechamento, dia_vencimento, conta_pagamento_id")
+      .select("id, nome, dia_fechamento, dia_vencimento, conta_pagamento_id, titular_id, final")
       .eq("id", cartaoId)
       .maybeSingle(),
-    supabase.from("faturas").select(COLUNAS_FATURA).eq("cartao_id", cartaoId).eq("vencimento", vencimento).maybeSingle(),
+    // Todas as linhas deste vencimento: titular e adicionais são uma fatura só no banco.
+    supabase.from("faturas").select(COLUNAS_FATURA).eq("vencimento", vencimento),
     supabase
       .from("lancamentos")
       .select(COLUNAS_LANCAMENTO)
@@ -54,7 +55,15 @@ async function Conteudo({
     supabase.from("contas").select("id, nome").order("nome"),
   ]);
   const cartao = cartaoR.data as
-    | { id: string; nome: string; dia_fechamento: number; dia_vencimento: number; conta_pagamento_id: string | null }
+    | {
+        id: string;
+        nome: string;
+        dia_fechamento: number;
+        dia_vencimento: number;
+        conta_pagamento_id: string | null;
+        titular_id: string | null;
+        final: string | null;
+      }
     | null;
   if (!cartao) notFound();
 
@@ -63,8 +72,10 @@ async function Conteudo({
     diaFechamento: cartao.dia_fechamento,
     diaVencimento: cartao.dia_vencimento,
   });
-  const fatura = comSituacao(
-    (faturaR.data as FaturaLinha | null) ?? {
+  const grupoId = cartao.titular_id ?? cartao.id;
+  const linhas = ((faturaR.data ?? []) as FaturaLinha[]).filter((f) => f.cartao_id === grupoId || f.titular_id === grupoId);
+  if (!linhas.some((f) => f.cartao_id === cartao.id)) {
+    linhas.push({
       cartao_id: cartao.id,
       cartao_nome: cartao.nome,
       fechamento: calc.fechamento,
@@ -73,14 +84,19 @@ async function Conteudo({
       total_centavos: 0,
       pago_centavos: 0,
       lancamentos: 0,
-    },
-    dataHoje,
-  );
+      titular_id: cartao.titular_id,
+    });
+  }
+  const doGrupo = comSituacaoGrupo(linhas, dataHoje);
+  const fatura = doGrupo.find((f) => f.cartao_id === cartao.id)!;
+  const outros = doGrupo.filter((f) => f.cartao_id !== cartao.id);
+  const totalDoBanco = doGrupo.reduce((s, f) => s - f.total_centavos, 0);
   const compras = (comprasR.data ?? []) as LancamentoLinha[];
   const pagamentos = (pagamentosR.data ?? []) as LancamentoLinha[];
   const contas = (contasR.data ?? []) as { id: string; nome: string }[];
   const nomeConta = new Map(contas.map((c) => [c.id, c.nome]));
   const falta = (fatura.faltaCentavos / 100).toFixed(2).replace(".", ",");
+  const faltaMostrada = fatura.faltaPropriaCentavos;
 
   const totalCompras = Math.max(0, -fatura.total_centavos);
 
@@ -115,10 +131,15 @@ async function Conteudo({
                   pago {formatarReais(fatura.pago_centavos)}
                 </span>
               )}
+              {outros.length > 0 && (
+                <span className="mt-1 block text-xs font-normal text-muted-foreground">
+                  fatura do banco (com {outros.map((o) => o.cartao_nome).join(", ")}): {formatarReais(totalDoBanco)}
+                </span>
+              )}
             </Info>
             <Info rotulo="Falta pagar" divisoria>
-              <span className={cn("tabular-nums", fatura.faltaCentavos > 0 ? "text-rose-500" : "text-emerald-600 dark:text-emerald-400")}>
-                {formatarReais(fatura.faltaCentavos)}
+              <span className={cn("tabular-nums", faltaMostrada > 0 ? "text-rose-500" : "text-emerald-600 dark:text-emerald-400")}>
+                {formatarReais(faltaMostrada)}
               </span>
             </Info>
           </div>
@@ -169,59 +190,74 @@ async function Conteudo({
           </div>
 
           <div className="space-y-5 lg:col-span-5">
-            <CartaoPainel titulo="Pagamentos">
-              {pagamentos.length ? (
-                <ul className="space-y-2.5">
-                  {pagamentos.map((p) => (
-                    <li key={p.id} className="flex items-center gap-2.5">
-                      <span className="grid size-7 shrink-0 place-items-center rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-                        <CheckIcon className="size-3.5" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <Link href={`/lancamentos/${p.id}`} className="block truncate text-sm font-medium hover:underline">
-                          {p.descricao}
-                        </Link>
-                        <span className="block text-xs text-muted-foreground">
-                          {dataBr(p.data)} · {nomeConta.get(p.conta_id ?? "")}
+            {cartao.titular_id ? (
+              <CartaoPainel titulo="Pagamento">
+                <p className="text-sm text-muted-foreground">
+                  Cartão adicional (••{cartao.final}). O banco cobra uma fatura só, junto com o titular: o pagamento fica
+                  registrado na{" "}
+                  <Link href={`/faturas/${cartao.titular_id}/${vencimento}`} className="font-medium text-primary hover:underline">
+                    fatura do titular
+                  </Link>
+                  .
+                </p>
+              </CartaoPainel>
+            ) : (
+              <>
+              <CartaoPainel titulo="Pagamentos">
+                {pagamentos.length ? (
+                  <ul className="space-y-2.5">
+                    {pagamentos.map((p) => (
+                      <li key={p.id} className="flex items-center gap-2.5">
+                        <span className="grid size-7 shrink-0 place-items-center rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                          <CheckIcon className="size-3.5" />
                         </span>
-                      </div>
-                      <span className="text-sm font-semibold tabular-nums">{formatarReais(-Number(p.valor_centavos))}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-sm text-muted-foreground">Nenhum pagamento registrado.</p>
-              )}
-            </CartaoPainel>
+                        <div className="min-w-0 flex-1">
+                          <Link href={`/lancamentos/${p.id}`} className="block truncate text-sm font-medium hover:underline">
+                            {p.descricao}
+                          </Link>
+                          <span className="block text-xs text-muted-foreground">
+                            {dataBr(p.data)} · {nomeConta.get(p.conta_id ?? "")}
+                          </span>
+                        </div>
+                        <span className="text-sm font-semibold tabular-nums">{formatarReais(-Number(p.valor_centavos))}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-sm text-muted-foreground">Nenhum pagamento registrado.</p>
+                )}
+              </CartaoPainel>
 
-            <CartaoPainel titulo="Registrar pagamento">
-              {contas.length ? (
-                <form action={pagarFatura.bind(null, cartao.id, vencimento)} className="grid gap-3 sm:grid-cols-2">
-                  <div className="sm:col-span-2">
-                    <Campo rotulo="Conta">
-                      <select name="conta_id" defaultValue={cartao.conta_pagamento_id ?? contas[0].id} className={campo}>
-                        {contas.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.nome}
-                          </option>
-                        ))}
-                      </select>
+              <CartaoPainel titulo="Registrar pagamento">
+                {contas.length ? (
+                  <form action={pagarFatura.bind(null, cartao.id, vencimento)} className="grid gap-3 sm:grid-cols-2">
+                    <div className="sm:col-span-2">
+                      <Campo rotulo="Conta">
+                        <select name="conta_id" defaultValue={cartao.conta_pagamento_id ?? contas[0].id} className={campo}>
+                          {contas.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.nome}
+                            </option>
+                          ))}
+                        </select>
+                      </Campo>
+                    </div>
+                    <Campo rotulo="Valor (R$)">
+                      <input name="valor" required defaultValue={fatura.faltaCentavos ? falta : ""} className={campo} inputMode="decimal" />
                     </Campo>
-                  </div>
-                  <Campo rotulo="Valor (R$)">
-                    <input name="valor" required defaultValue={fatura.faltaCentavos ? falta : ""} className={campo} inputMode="decimal" />
-                  </Campo>
-                  <Campo rotulo="Data do pagamento">
-                    <input name="data" type="date" required defaultValue={dataHoje} className={campo} />
-                  </Campo>
-                  <div className="flex justify-end sm:col-span-2">
-                    <button className={botao}>Registrar pagamento</button>
-                  </div>
-                </form>
-              ) : (
-                <p className="text-sm text-muted-foreground">Cadastre uma conta para registrar pagamentos.</p>
-              )}
-            </CartaoPainel>
+                    <Campo rotulo="Data do pagamento">
+                      <input name="data" type="date" required defaultValue={dataHoje} className={campo} />
+                    </Campo>
+                    <div className="flex justify-end sm:col-span-2">
+                      <button className={botao}>Registrar pagamento</button>
+                    </div>
+                  </form>
+                ) : (
+                  <p className="text-sm text-muted-foreground">Cadastre uma conta para registrar pagamentos.</p>
+                )}
+              </CartaoPainel>
+              </>
+            )}
           </div>
         </div>
       </div>

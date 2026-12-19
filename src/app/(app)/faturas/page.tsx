@@ -10,7 +10,7 @@ import { dataBr, ehMes, hoje, somarMeses } from "@/lib/datas";
 import { formatarReais } from "@/lib/dinheiro";
 import { buscarTudo } from "@/lib/contas";
 import { faturaComVencimentoEm, faturaDaCompra } from "@/lib/fatura";
-import { COLUNAS_FATURA, comSituacao, type FaturaLinha } from "@/lib/faturas";
+import { COLUNAS_FATURA, comSituacaoGrupo, type FaturaLinha } from "@/lib/faturas";
 import { COLUNAS_LANCAMENTO, type LancamentoLinha } from "@/lib/lancamentos";
 import { parcelasPrevistas, previstoPorMes, type ParcelaConhecida } from "@/lib/parcelas-previstas";
 import { AvisoConfig } from "../../aviso-config";
@@ -28,7 +28,22 @@ export default function Pagina(props: PageProps<"/faturas">) {
   );
 }
 
-type Cartao = { id: string; nome: string; limite_centavos: number | null; dia_fechamento: number; dia_vencimento: number };
+type Cartao = {
+  id: string;
+  nome: string;
+  limite_centavos: number | null;
+  dia_fechamento: number;
+  dia_vencimento: number;
+  titular_id: string | null;
+  final: string | null;
+};
+
+/** Titulares em ordem de nome, cada um seguido dos seus adicionais. */
+function emOrdem(cartoes: Cartao[]): Cartao[] {
+  const ids = new Set(cartoes.map((c) => c.id));
+  const titulares = cartoes.filter((c) => !c.titular_id || !ids.has(c.titular_id));
+  return titulares.flatMap((t) => [t, ...cartoes.filter((c) => c.titular_id === t.id)]);
+}
 
 const MESES_CURTOS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 const rotuloMes = (mes: string) => `${MESES_CURTOS[Number(mes.slice(5, 7)) - 1]}/${mes.slice(2, 4)}`;
@@ -41,8 +56,11 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/faturas">, "searchPar
   const { supabase } = await exigirUsuario();
   const dataHoje = hoje();
 
-  const cartoesR = await supabase.from("cartoes").select("id, nome, limite_centavos, dia_fechamento, dia_vencimento").order("nome");
-  const cartoes = (cartoesR.data ?? []) as Cartao[];
+  const cartoesR = await supabase
+    .from("cartoes")
+    .select("id, nome, limite_centavos, dia_fechamento, dia_vencimento, titular_id, final")
+    .order("nome");
+  const cartoes = emOrdem((cartoesR.data ?? []) as Cartao[]);
   const cartao = cartoes.find((c) => c.id === sp.cartao) ?? cartoes[0];
 
   if (!cartao) {
@@ -60,9 +78,17 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/faturas">, "searchPar
     );
   }
   const regra = { diaFechamento: cartao.dia_fechamento, diaVencimento: cartao.dia_vencimento };
+  // Titular e adicionais: no banco é uma fatura só (a situação e o pagamento são do grupo).
+  const grupoId = cartao.titular_id ?? cartao.id;
+  const adicionais = cartoes.filter((c) => c.titular_id === cartao.id);
+  const titular = cartao.titular_id ? cartoes.find((c) => c.id === cartao.titular_id) : undefined;
 
   const [faturasR, parcelas] = await Promise.all([
-    supabase.from("faturas").select(COLUNAS_FATURA).eq("cartao_id", cartao.id).order("vencimento"),
+    supabase
+      .from("faturas")
+      .select(COLUNAS_FATURA)
+      .or(`cartao_id.eq.${grupoId},titular_id.eq.${grupoId}`)
+      .order("vencimento"),
     buscarTudo<ParcelaConhecida>((de, ate) =>
       supabase
         .from("lancamentos")
@@ -73,7 +99,11 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/faturas">, "searchPar
         .range(de, ate),
     ),
   ]);
-  const faturas = ((faturasR.data ?? []) as FaturaLinha[]).map((f) => comSituacao(f, dataHoje));
+  const faturasDoGrupo = comSituacaoGrupo((faturasR.data ?? []) as FaturaLinha[], dataHoje);
+  const faturas = faturasDoGrupo.filter((f) => f.cartao_id === cartao.id);
+  // Fatura do banco (titular + adicionais) por vencimento, para mostrar no titular e no adicional.
+  const totalDoBanco = new Map<string, number>();
+  for (const f of faturasDoGrupo) totalDoBanco.set(f.vencimento, (totalDoBanco.get(f.vencimento) ?? 0) - f.total_centavos);
   // Prevê só da fatura que ainda não fechou em diante.
   const previstas = parcelasPrevistas(parcelas, new Map([[cartao.id, regra]]), faturaDaCompra(dataHoje, regra).mesCaixa);
   const porMesPrevisto = previstoPorMes(previstas);
@@ -113,7 +143,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/faturas">, "searchPar
   // Resumo do cartão.
   const faltaPagar = faturas
     .filter((f) => f.situacao !== "aberta" && f.situacao !== "paga")
-    .reduce((s, f) => s + f.faltaCentavos, 0);
+    .reduce((s, f) => s + f.faltaPropriaCentavos, 0);
   const comprometidoFuturo = previstas.filter((p) => p.vencimento > dataHoje).reduce((s, p) => s - p.valor_centavos, 0);
   const usado = faltaPagar + Math.max(0, -(aberta?.total_centavos ?? 0)) + comprometidoFuturo;
   const limite = cartao.limite_centavos ? Number(cartao.limite_centavos) : null;
@@ -136,7 +166,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/faturas">, "searchPar
                 c.id === cartao.id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
               )}
             >
-              {c.nome}
+              {c.titular_id ? `↳ ${c.nome}` : c.nome}
             </Link>
           ))}
         </div>
@@ -152,6 +182,8 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/faturas">, "searchPar
             <p className="truncate text-base font-bold">{cartao.nome}</p>
             <p className="text-xs text-muted-foreground">
               Fecha dia {cartao.dia_fechamento} · vence dia {cartao.dia_vencimento}
+              {titular && ` · adicional ••${cartao.final} do ${titular.nome}`}
+              {adicionais.length > 0 && ` · sem os adicionais (${adicionais.map((a) => a.nome).join(", ")})`}
             </p>
           </div>
         </div>
@@ -273,6 +305,12 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/faturas">, "searchPar
             {totalPrevisto > 0 && (
               <p className="text-xs text-muted-foreground tabular-nums">
                 {formatarReais(totalReal)} lançado + {formatarReais(totalPrevisto)} previsto
+              </p>
+            )}
+            {(adicionais.length > 0 || titular) && real && (
+              <p className="text-xs text-muted-foreground tabular-nums">
+                fatura do banco (com {titular ? titular.nome : adicionais.map((a) => a.nome).join(", ")}):{" "}
+                {formatarReais(totalDoBanco.get(vencimento) ?? 0)}
               </p>
             )}
           </div>

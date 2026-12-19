@@ -1,4 +1,4 @@
-import { situacaoFatura, type Situacao } from "./fatura";
+import { situacaoFatura, type Situacao } from "./fatura.ts";
 
 /** Linha da visão `faturas` do banco. */
 export type FaturaLinha = {
@@ -10,30 +10,62 @@ export type FaturaLinha = {
   total_centavos: number;
   pago_centavos: number;
   lancamentos: number;
+  /** Cartão adicional: o titular (a fatura do banco é a do titular, com os adicionais). */
+  titular_id?: string | null;
 };
 
 export const COLUNAS_FATURA =
-  "cartao_id, cartao_nome, fechamento, vencimento, mes_caixa, total_centavos, pago_centavos, lancamentos";
+  "cartao_id, cartao_nome, fechamento, vencimento, mes_caixa, total_centavos, pago_centavos, lancamentos, titular_id";
 
 export type FaturaComSituacao = FaturaLinha & {
   situacao: Situacao;
+  /** A pagar por esta linha. No titular inclui os adicionais; no adicional é 0 (está no titular). */
   devidoCentavos: number;
   faltaCentavos: number;
+  /** Só do próprio cartão (para mostrar a fatura do adicional). */
+  devidoProprioCentavos: number;
+  faltaPropriaCentavos: number;
 };
 
 export function comSituacao(f: FaturaLinha, hoje: string): FaturaComSituacao {
-  const total = Number(f.total_centavos);
-  const pago = Number(f.pago_centavos);
-  const s = situacaoFatura(
-    { fechamento: f.fechamento, vencimento: f.vencimento, totalCentavos: total, pagoCentavos: pago },
-    hoje,
-  );
-  return {
-    ...f,
-    total_centavos: total,
-    pago_centavos: pago,
-    situacao: s.situacao,
-    devidoCentavos: Math.max(0, -total),
-    faltaCentavos: s.faltaCentavos,
-  };
+  return comSituacaoGrupo([f], hoje)[0];
+}
+
+/**
+ * Situação das faturas, juntando titular e adicionais do mesmo vencimento: no banco é uma
+ * fatura só, paga de uma vez (o pagamento fica no titular). Os valores a pagar ficam no
+ * titular, para não contar duas vezes em somas; o adicional tem os próprios à parte.
+ */
+export function comSituacaoGrupo(linhas: FaturaLinha[], hoje: string): FaturaComSituacao[] {
+  const grupo = new Map<string, { total: number; pago: number }>();
+  const chave = (f: FaturaLinha) => `${f.titular_id ?? f.cartao_id}|${f.vencimento}`;
+  for (const f of linhas) {
+    const g = grupo.get(chave(f)) ?? { total: 0, pago: 0 };
+    g.total += Number(f.total_centavos);
+    g.pago += Number(f.pago_centavos);
+    grupo.set(chave(f), g);
+  }
+
+  return linhas.map((f) => {
+    const total = Number(f.total_centavos);
+    const pago = Number(f.pago_centavos);
+    const g = grupo.get(chave(f))!;
+    const s = situacaoFatura(
+      { fechamento: f.fechamento, vencimento: f.vencimento, totalCentavos: g.total, pagoCentavos: g.pago },
+      hoje,
+    );
+    const devidoProprio = Math.max(0, -total);
+    const faltaPropria = s.situacao === "paga" ? 0 : Math.min(devidoProprio, s.faltaCentavos);
+    const adicional = !!f.titular_id;
+    return {
+      ...f,
+      total_centavos: total,
+      pago_centavos: pago,
+      situacao: s.situacao,
+      devidoCentavos: adicional ? 0 : Math.max(0, -g.total),
+      faltaCentavos: adicional ? 0 : s.faltaCentavos,
+      devidoProprioCentavos: devidoProprio,
+      faltaPropriaCentavos: adicional ? faltaPropria : s.faltaCentavos,
+    };
+  });
 }

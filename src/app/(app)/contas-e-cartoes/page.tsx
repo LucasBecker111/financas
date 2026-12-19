@@ -10,7 +10,7 @@ import { formatarReais } from "@/lib/dinheiro";
 import { AvisoConfig } from "../../aviso-config";
 import { Cabecalho, CartaoPainel, Campo, Mensagens, botao, botaoSecundario, campo } from "@/components/comum";
 import { cn } from "@/lib/utils";
-import { atualizarCartao, criarCartao, criarConta } from "./acoes";
+import { atualizarAdicional, atualizarCartao, criarAdicional, criarCartao, criarConta } from "./acoes";
 
 const TIPOS = [
   ["corrente", "Conta corrente"],
@@ -45,6 +45,8 @@ type Cartao = {
   dia_vencimento: number;
   conta_pagamento_id: string | null;
   limite_centavos: number | null;
+  titular_id: string | null;
+  final: string | null;
 };
 
 async function Conteudo({ searchParams }: Pick<PageProps<"/contas-e-cartoes">, "searchParams">) {
@@ -56,11 +58,16 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/contas-e-cartoes">, "
     carregarContas(supabase, hoje()).catch((e: Error) => e),
     supabase
       .from("cartoes")
-      .select("id, nome, dia_fechamento, dia_vencimento, conta_pagamento_id, limite_centavos")
+      .select("id, nome, dia_fechamento, dia_vencimento, conta_pagamento_id, limite_centavos, titular_id, final")
       .order("nome"),
   ]);
   const contas = carregadas instanceof Error ? [] : carregadas.contas;
-  const cartoes = (cartoesR.data ?? []) as Cartao[];
+  // Titulares em ordem de nome, cada um seguido dos seus adicionais.
+  const todos = (cartoesR.data ?? []) as Cartao[];
+  const cartoes = todos
+    .filter((c) => !c.titular_id)
+    .flatMap((t) => [t, ...todos.filter((c) => c.titular_id === t.id)]);
+  const nomeCartao = new Map(todos.map((c) => [c.id, c.nome]));
   const total = contas.reduce((s, c) => s + c.saldo, 0);
   const nomeConta = new Map(contas.map((c) => [c.id, c.nome]));
   const falha = carregadas instanceof Error ? carregadas.message : cartoesR.error?.message;
@@ -112,8 +119,14 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/contas-e-cartoes">, "
                             {c.nome}
                           </span>
                           <span className="block text-xs text-muted-foreground">
-                            Fecha dia {c.dia_fechamento} · vence dia {c.dia_vencimento}
-                            {c.conta_pagamento_id && ` · paga por ${nomeConta.get(c.conta_pagamento_id) ?? "—"}`}
+                            {c.titular_id ? (
+                              `Adicional ••${c.final} do ${nomeCartao.get(c.titular_id) ?? "—"} · mesma fatura no banco`
+                            ) : (
+                              <>
+                                Fecha dia {c.dia_fechamento} · vence dia {c.dia_vencimento}
+                                {c.conta_pagamento_id && ` · paga por ${nomeConta.get(c.conta_pagamento_id) ?? "—"}`}
+                              </>
+                            )}
                           </span>
                         </span>
                         <span className="text-end">
@@ -124,8 +137,22 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/contas-e-cartoes">, "
                         </span>
                         <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
                       </summary>
-                      <div className="border-t border-border bg-muted/30 px-5 py-4">
-                        <FormCartao cartao={c} contas={contas} />
+                      <div className="space-y-4 border-t border-border bg-muted/30 px-5 py-4">
+                        {c.titular_id ? (
+                          <FormAdicional acao={atualizarAdicional.bind(null, c.id)} cartao={c} />
+                        ) : (
+                          <>
+                            <FormCartao cartao={c} contas={contas} />
+                            <div className="border-t border-border pt-4">
+                              <p className="mb-1 text-sm font-semibold">Novo cartão adicional</p>
+                              <p className="mb-3 text-xs text-muted-foreground">
+                                Vira um cartão próprio, com faturas separadas. Usa os dias deste cartão; o pagamento
+                                continua na fatura dele (o banco cobra uma só).
+                              </p>
+                              <FormAdicional acao={criarAdicional.bind(null, c.id)} />
+                            </div>
+                          </>
+                        )}
                       </div>
                     </details>
                   </li>
@@ -190,6 +217,29 @@ function LinhaConta({ conta }: { conta: ContaComSaldo }) {
       </span>
       <span className={cn("text-sm font-bold tabular-nums", conta.saldo < 0 && "text-rose-500")}>{formatarReais(conta.saldo)}</span>
     </li>
+  );
+}
+
+function FormAdicional({ acao, cartao }: { acao: (f: FormData) => Promise<void>; cartao?: Cartao }) {
+  return (
+    <form action={acao} className="grid gap-3 sm:grid-cols-[1fr_8rem_auto] sm:items-end">
+      <Campo rotulo="Nome">
+        <input name="nome" required defaultValue={cartao?.nome} className={campo} placeholder="Deborah" />
+      </Campo>
+      <Campo rotulo="Final">
+        <input
+          name="final"
+          required
+          defaultValue={cartao?.final ?? ""}
+          className={campo}
+          inputMode="numeric"
+          maxLength={4}
+          pattern="[0-9]{4}"
+          placeholder="9622"
+        />
+      </Campo>
+      <button className={cartao ? botaoSecundario : botao}>{cartao ? "Salvar" : "Adicionar"}</button>
+    </form>
   );
 }
 

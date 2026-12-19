@@ -6,7 +6,7 @@ import { AlertCircleIcon, ChevronDownIcon, WalletIcon } from "lucide-react";
 import { exigirUsuario } from "@/lib/supabase/acesso";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { carregarContas } from "@/lib/contas";
-import { COLUNAS_FATURA, comSituacao, type FaturaLinha } from "@/lib/faturas";
+import { COLUNAS_FATURA, comSituacaoGrupo, type FaturaLinha } from "@/lib/faturas";
 import { hoje } from "@/lib/datas";
 import { formatarReais } from "@/lib/dinheiro";
 import { cn } from "@/lib/utils";
@@ -27,7 +27,7 @@ export const carregarResumo = cache(async () => {
     carregarContas(supabase, dataHoje),
     supabase.from("faturas").select(COLUNAS_FATURA).order("vencimento"),
   ]);
-  const faturas = ((faturasR.data ?? []) as FaturaLinha[]).map((f) => comSituacao(f, dataHoje));
+  const faturas = comSituacaoGrupo((faturasR.data ?? []) as FaturaLinha[], dataHoje);
   const cartoes = new Map<string, { id: string; nome: string; aberta: number; pendente: boolean }>();
   for (const f of faturas) {
     const c = cartoes.get(f.cartao_id) ?? { id: f.cartao_id, nome: f.cartao_nome, aberta: 0, pendente: false };

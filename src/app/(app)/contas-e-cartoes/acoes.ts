@@ -103,7 +103,50 @@ export async function atualizarCartao(id: string, f: FormData) {
   });
 }
 
+/**
+ * Cartão adicional (ex.: o da esposa): um cartão próprio no app, ligado ao titular. Usa os dias e a
+ * conta de pagamento do titular; as compras importadas com o final dele passam a ir para ele na
+ * próxima sincronização.
+ */
+function lerAdicional(f: FormData) {
+  const nome = texto(f, "nome");
+  const final = texto(f, "final").replace(/\D/g, "");
+  if (!nome) return "Dê um nome ao cartão adicional.";
+  if (final.length !== 4) return "Informe os 4 últimos dígitos do cartão adicional.";
+  return { nome, final };
+}
+
+export async function criarAdicional(titularId: string, f: FormData) {
+  const { supabase } = await exigirUsuario();
+  const dados = lerAdicional(f);
+  if (typeof dados === "string") voltar(PAGINA, { erro: dados });
+  const { data: titular } = await supabase
+    .from("cartoes")
+    .select("dia_fechamento, dia_vencimento")
+    .eq("id", titularId)
+    .maybeSingle();
+  if (!titular) voltar(PAGINA, { erro: "Cartão titular não encontrado." });
+  // Dias vêm do titular (o banco também garante isso).
+  const { error } = await supabase.from("cartoes").insert({ ...dados, ...titular, titular_id: titularId });
+  if (error) voltar(PAGINA, { erro: mensagemDeErro(error.message) });
+  revalidatePath("/", "layout");
+  voltar(PAGINA, {
+    ok: `Cartão adicional "${dados.nome}" criado. Sincronize em Conexões para as compras do final ${dados.final} irem para ele.`,
+  });
+}
+
+export async function atualizarAdicional(id: string, f: FormData) {
+  const { supabase } = await exigirUsuario();
+  const dados = lerAdicional(f);
+  if (typeof dados === "string") voltar(PAGINA, { erro: dados });
+  const { error } = await supabase.from("cartoes").update(dados).eq("id", id);
+  if (error) voltar(PAGINA, { erro: mensagemDeErro(error.message) });
+  revalidatePath("/", "layout");
+  voltar(PAGINA, { ok: `Cartão adicional "${dados.nome}" salvo.` });
+}
+
 function mensagemDeErro(msg: string): string {
+  if (msg.includes("cartoes_final_do_adicional")) return "Esse final já é de outro adicional deste cartão.";
   if (msg.includes("duplicate key")) return "Já existe um cadastro com esse nome.";
   return `Não foi possível salvar: ${msg}`;
 }

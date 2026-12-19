@@ -2,6 +2,7 @@
 // então a segurança por linha vale para tudo que é gravado. Regras no CLAUDE.md.
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { buscarTudo } from "../contas";
 import {
   buscarContas,
   buscarFaturas,
@@ -13,6 +14,8 @@ import {
 } from "./api";
 import {
   agruparParcelas,
+  cartaoDaTransacao,
+  ajusteDaPrevisao,
   centavos,
   dataLocal,
   diasDoCartao,
@@ -117,12 +120,27 @@ export async function sincronizarConexao(
         cartao.id,
         faturas.map((f) => ({ vencimento: dataLocal(f.dueDate), centavos: centavos(f.totalAmount ?? 0) })),
       );
+      // Cartões adicionais deste titular: compras com o final deles vão para eles.
+      const { data: adicionais, error: eAd } = await supabase
+        .from("cartoes")
+        .select("id, final")
+        .eq("titular_id", cartao.id);
+      if (eAd) throw new Error(`Cartões adicionais: ${eAd.message}`);
+      const porFinal = new Map((adicionais ?? []).map((a) => [a.final as string, a.id as string]));
+      const transacoes = await buscarTransacoes(acc.id);
+      const ajustePrevisao = ajusteDaPrevisao(transacoes, faturas);
       const linhas = agruparParcelas(
-        (await buscarTransacoes(acc.id))
-          .map((t) => mapearTransacaoCartao(t, { cartaoId: cartao.id, vencimentoPorFatura }))
+        transacoes
+          .map((t) =>
+            mapearTransacaoCartao(t, {
+              cartaoId: cartaoDaTransacao(t, cartao.id, porFinal),
+              vencimentoPorFatura,
+              ajustePrevisao,
+            }),
+          )
           .filter((l): l is LinhaImportada => l !== null),
       );
-      const r = await salvar(supabase, userId, { cartao_id: cartao.id }, linhas);
+      const r = await salvar(supabase, userId, { cartao_id: [cartao.id, ...porFinal.values()] }, linhas);
       resumo.importados += r.gravados;
       resumo.removidos += r.removidos;
     }
@@ -157,8 +175,10 @@ export async function sincronizarConexao(
       resumo.removidos += r.removidos;
 
       // Saldo do app = saldo do banco: saldo inicial = saldo do banco - soma dos lançamentos.
-      const { data: movs } = await supabase.from("lancamentos").select("valor_centavos").eq("conta_id", conta.id);
-      const soma = (movs ?? []).reduce((s, m) => s + Number(m.valor_centavos), 0);
+      const movs = await buscarTudo<{ valor_centavos: number }>((de, ate) =>
+        supabase.from("lancamentos").select("valor_centavos").eq("conta_id", conta.id).order("id").range(de, ate),
+      );
+      const soma = movs.reduce((s, m) => s + Number(m.valor_centavos), 0);
       const saldoBanco = Math.round(acc.balance * 100);
       await supabase.from("contas").update({ saldo_inicial_centavos: saldoBanco - soma }).eq("id", conta.id);
     }
@@ -179,14 +199,26 @@ async function cartoesParaPagamento(
   faturasDoBanco: Map<string, { vencimento: string; centavos: number }[]>,
 ): Promise<CartaoParaPagamento[]> {
   const [{ data: cartoes }, { data: faturas }] = await Promise.all([
-    supabase.from("cartoes").select("id, nome, conexao_id"),
-    supabase.from("faturas").select("cartao_id, vencimento, total_centavos"),
+    supabase.from("cartoes").select("id, nome, conexao_id, titular_id, pluggy_account_id"),
+    supabase.from("faturas").select("cartao_id, titular_id, vencimento, total_centavos"),
   ]);
-  return (cartoes ?? []).map((c) => {
+  // Cartões de outras conexões: valores das faturas informados pelo banco (o total no app pode
+  // diferir em centavos/ajustes, e o pagamento bate com o do banco).
+  for (const c of cartoes ?? []) {
+    if (c.titular_id || !c.pluggy_account_id || faturasDoBanco.has(c.id)) continue;
+    const doBanco = await buscarFaturas(c.pluggy_account_id).catch(() => []);
+    faturasDoBanco.set(
+      c.id,
+      doBanco.map((f) => ({ vencimento: dataLocal(f.dueDate), centavos: centavos(f.totalAmount ?? 0) })),
+    );
+  }
+  // Adicional não recebe pagamento: a fatura do banco é a do titular (com os adicionais).
+  return (cartoes ?? []).filter((c) => !c.titular_id).map((c) => {
     // Valor de cada fatura: o informado pelo banco; senão o total das compras no app (negativo -> a pagar).
     const valores = new Map<string, number>();
-    for (const f of (faturas ?? []).filter((f) => f.cartao_id === c.id)) {
-      valores.set(f.vencimento as string, -Number(f.total_centavos));
+    for (const f of (faturas ?? []).filter((f) => f.cartao_id === c.id || f.titular_id === c.id)) {
+      const v = f.vencimento as string;
+      valores.set(v, (valores.get(v) ?? 0) - Number(f.total_centavos));
     }
     for (const f of faturasDoBanco.get(c.id) ?? []) valores.set(f.vencimento, f.centavos);
     return {
@@ -206,16 +238,42 @@ async function cartoesParaPagamento(
 async function salvar(
   supabase: SupabaseClient,
   userId: string,
-  onde: { conta_id: string } | { cartao_id: string },
+  onde: { conta_id: string } | { cartao_id: string[] },
   linhas: LinhaImportada[],
 ): Promise<{ gravados: number; removidos: number }> {
   const [coluna, valor] = Object.entries(onde)[0];
-  const { data: existentes, error } = await supabase
-    .from("lancamentos")
-    .select("id, pluggy_transaction_id, fatura_manual")
-    .eq(coluna, valor)
-    .not("pluggy_transaction_id", "is", null);
-  if (error) throw new Error(error.message);
+  // Em páginas: o Supabase devolve no máximo 1000 linhas por consulta.
+  const existentes = await buscarTudo<{
+    id: string;
+    pluggy_transaction_id: string;
+    fatura_manual: boolean;
+    compra_id: string | null;
+  }>((de, ate) =>
+    supabase
+      .from("lancamentos")
+      .select("id, pluggy_transaction_id, fatura_manual, compra_id")
+      .in(coluna, Array.isArray(valor) ? valor : [valor])
+      .not("pluggy_transaction_id", "is", null)
+      .order("id")
+      .range(de, ate),
+  );
+
+  // Parcelas que mudam de compra_id (ex.: série que passou para um cartão adicional): antes,
+  // um id provisório único, para a gravação em lotes não esbarrar em (compra_id, parcela_numero)
+  // de linhas que ainda não foram atualizadas.
+  const novaCompra = new Map(linhas.map((l) => [l.pluggy_transaction_id, l.compra_id ?? null]));
+  const trocam = existentes.filter(
+    (e) => e.compra_id && novaCompra.has(e.pluggy_transaction_id) && novaCompra.get(e.pluggy_transaction_id) !== e.compra_id,
+  );
+  for (let i = 0; i < trocam.length; i += 20) {
+    const res = await Promise.all(
+      trocam
+        .slice(i, i + 20)
+        .map((e) => supabase.from("lancamentos").update({ compra_id: crypto.randomUUID() }).eq("id", e.id)),
+    );
+    const falha = res.find((r) => r.error)?.error;
+    if (falha) throw new Error(`Preparando parcelas: ${falha.message}`);
+  }
 
   const movidas = new Set(existentes.filter((e) => e.fatura_manual).map((e) => e.pluggy_transaction_id));
   const comUsuario = linhas.map((l) => ({ ...l, user_id: userId }));

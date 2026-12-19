@@ -28,6 +28,19 @@ export function nomeDaConta(
   for (let n = 2; ; n++) if (!usados.has(`${comTipo} ${n}`)) return `${comTipo} ${n}`;
 }
 
+/**
+ * Cartão do app para uma compra: o adicional cujo final bate com o cartão que fez a compra;
+ * senão, o titular (conta do Pluggy).
+ */
+export function cartaoDaTransacao(
+  t: Pick<PluggyTransacao, "creditCardMetadata">,
+  titularId: string,
+  adicionaisPorFinal: Map<string, string>,
+): string {
+  const final = t.creditCardMetadata?.cardNumber?.replace(/\D/g, "").slice(-4);
+  return (final && adicionaisPorFinal.get(final)) || titularId;
+}
+
 /** Data do Pluggy -> "YYYY-MM-DD" em Brasília. Meia-noite UTC = data sem hora (não volta um dia). */
 export function dataLocal(valor: string): string {
   if (/^\d{4}-\d{2}-\d{2}$/.test(valor)) return valor;
@@ -78,6 +91,40 @@ export function diasDoCartao(
 }
 
 const PAGAMENTO_NO_CARTAO = /pagamento|pagto|pgto|pag\s+fat/i;
+/** Saldo da fatura anterior repetido no extrato do cartão (ex.: Caixa): não é compra. */
+const SALDO_ANTERIOR = /total da fatura anterior|saldo (da )?fatura anterior|saldo anterior/i;
+
+/** Soma n meses a "YYYY-MM". */
+function somarMesesAqui(mes: string, n: number): string {
+  const total = Number(mes.slice(0, 4)) * 12 + Number(mes.slice(5, 7)) - 1 + n;
+  return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, "0")}`;
+}
+
+/**
+ * Quantos meses somar ao `billForecastDate` para chegar ao mês do vencimento. Cada banco usa
+ * uma convenção (Santander: mês do vencimento; Caixa: mês do fechamento); descobre pelas
+ * compras que já têm fatura conhecida (billId).
+ */
+export function ajusteDaPrevisao(transacoes: PluggyTransacao[], faturas: PluggyFatura[]): number {
+  const porId = new Map(faturas.map((f) => [f.id, f]));
+  const votos = new Map<number, number>();
+  for (const t of transacoes) {
+    const m = t.creditCardMetadata;
+    const f = m?.billId ? porId.get(m.billId) : undefined;
+    if (!f || !m?.billForecastDate || !/^\d{4}-\d{2}/.test(m.billForecastDate)) continue;
+    const previsto = m.billForecastDate.slice(0, 7);
+    const venc = dataLocal(f.dueDate).slice(0, 7);
+    for (const n of [0, 1, 2]) {
+      if (somarMesesAqui(previsto, n) === venc) {
+        votos.set(n, (votos.get(n) ?? 0) + 1);
+        break;
+      }
+    }
+  }
+  let melhor = 0;
+  for (const [n, q] of votos) if (q > (votos.get(melhor) ?? 0)) melhor = n;
+  return melhor;
+}
 const PAGAMENTO_DE_FATURA_NA_CONTA = /fatura|cart[aã]o de cr[eé]dito|pag(to|amento)?\s*cart|pgto\s*cart/i;
 
 export type LinhaImportada = {
@@ -109,11 +156,12 @@ function descricaoDe(t: PluggyTransacao) {
  */
 export function mapearTransacaoCartao(
   t: PluggyTransacao,
-  ctx: { cartaoId: string; vencimentoPorFatura: Map<string, string> },
+  ctx: { cartaoId: string; vencimentoPorFatura: Map<string, string>; ajustePrevisao?: number },
 ): LinhaImportada | null {
   const valor = valorComSinal(t);
   if (valor === 0) return null;
   const descricao = descricaoDe(t);
+  if (SALDO_ANTERIOR.test(descricao)) return null;
   if (valor > 0 && (t.operationType === "PAGAMENTO_FATURA" || PAGAMENTO_NO_CARTAO.test(descricao))) {
     return null;
   }
@@ -126,7 +174,7 @@ export function mapearTransacaoCartao(
   if (m.billId && ctx.vencimentoPorFatura.has(m.billId)) {
     vencimento = dataLocal(ctx.vencimentoPorFatura.get(m.billId)!);
   } else if (m.billForecastDate && /^\d{4}-\d{2}/.test(m.billForecastDate)) {
-    vencimento = `${m.billForecastDate.slice(0, 7)}-01`;
+    vencimento = `${somarMesesAqui(m.billForecastDate.slice(0, 7), ctx.ajustePrevisao ?? 0)}-01`;
   }
 
   const total = m.totalInstallments ?? 0;
@@ -239,7 +287,9 @@ export function mapearTransacaoConta(
   if (!ehPagamento) {
     // "CARTAO" no Open Finance pode ser débito automático da fatura (ex.: "Débito automático Itau Black")
     // ou compra no débito: só vira pagamento se o valor bater com uma fatura próxima.
-    const achado = valor < 0 && operacao === "CARTAO" ? faturaPeloValor(base.data, -valor, ctx) : null;
+    // Boleto também: fatura de outro banco paga por boleto (ex.: "CARTOES CAIXA VISA PF" pago no Santander).
+    const achado =
+      valor < 0 && (operacao === "CARTAO" || operacao === "BOLETO") ? faturaPeloValor(base.data, -valor, ctx) : null;
     return achado
       ? { ...base, tipo: "pagamento_fatura", fatura_cartao_id: achado.cartaoId, vencimento_fatura: achado.vencimento }
       : base;
