@@ -55,13 +55,18 @@ export function comSituacaoGrupo(linhas: FaturaLinha[], hoje: string): FaturaCom
       hoje,
     );
     const devidoProprio = Math.max(0, -total);
-    const faltaPropria = s.situacao === "paga" ? 0 : Math.min(devidoProprio, s.faltaCentavos);
     const adicional = !!f.titular_id;
+    // Adicional: o pagamento da fatura conjunta (no titular) já cobre a parte dele? Então está
+    // paga, mesmo que o grupo ainda deva alguma diferença (essa fica no titular).
+    const cobertaPeloTitular =
+      adicional && (s.situacao === "parcial" || s.situacao === "atrasada") && g.pago > 0 && g.pago >= devidoProprio;
+    const situacao = cobertaPeloTitular ? "paga" : s.situacao;
+    const faltaPropria = situacao === "paga" ? 0 : Math.min(devidoProprio, s.faltaCentavos);
     return {
       ...f,
       total_centavos: total,
       pago_centavos: pago,
-      situacao: s.situacao,
+      situacao,
       devidoCentavos: adicional ? 0 : Math.max(0, -g.total),
       faltaCentavos: adicional ? 0 : s.faltaCentavos,
       devidoProprioCentavos: devidoProprio,

@@ -94,6 +94,36 @@ const PAGAMENTO_NO_CARTAO = /pagamento|pagto|pgto|pag\s+fat/i;
 /** Saldo da fatura anterior repetido no extrato do cartão (ex.: Caixa): não é compra. */
 const SALDO_ANTERIOR = /total da fatura anterior|saldo (da )?fatura anterior|saldo anterior/i;
 
+/**
+ * Créditos repetidos (Caixa): estornos e créditos de uma fatura voltam na fatura seguinte com
+ * outro id. Um crédito igual (data, valor, descrição e final do cartão) a um da fatura anterior
+ * é repetição; conta um a um, para não perder créditos iguais legítimos da mesma fatura.
+ */
+export function creditosRepetidos(transacoes: PluggyTransacao[], faturas: PluggyFatura[]): Set<string> {
+  const ordem = [...faturas].sort((a, b) => a.dueDate.localeCompare(b.dueDate)).map((f) => f.id);
+  const chave = (t: PluggyTransacao) =>
+    [dataLocal(t.date), Math.abs(t.amountInAccountCurrency ?? t.amount).toFixed(2), descricaoDe(t), t.creditCardMetadata?.cardNumber ?? ""].join("|");
+  const porFatura = new Map<string, PluggyTransacao[]>();
+  for (const t of transacoes) {
+    const id = t.creditCardMetadata?.billId;
+    if (t.type !== "CREDIT" || !id) continue;
+    porFatura.set(id, [...(porFatura.get(id) ?? []), t]);
+  }
+  const repetidos = new Set<string>();
+  for (let i = 1; i < ordem.length; i++) {
+    const anteriores = new Map<string, number>();
+    for (const t of porFatura.get(ordem[i - 1]) ?? []) anteriores.set(chave(t), (anteriores.get(chave(t)) ?? 0) + 1);
+    for (const t of porFatura.get(ordem[i]) ?? []) {
+      const n = anteriores.get(chave(t)) ?? 0;
+      if (n > 0) {
+        repetidos.add(t.id);
+        anteriores.set(chave(t), n - 1);
+      }
+    }
+  }
+  return repetidos;
+}
+
 /** Soma n meses a "YYYY-MM". */
 function somarMesesAqui(mes: string, n: number): string {
   const total = Number(mes.slice(0, 4)) * 12 + Number(mes.slice(5, 7)) - 1 + n;
@@ -162,6 +192,8 @@ export function mapearTransacaoCartao(
   if (valor === 0) return null;
   const descricao = descricaoDe(t);
   if (SALDO_ANTERIOR.test(descricao)) return null;
+  // Cashback nunca é cobrança: o "débito" de cashback que a Caixa manda junto do crédito é falso.
+  if (valor < 0 && /cashback/i.test(descricao)) return null;
   if (valor > 0 && (t.operationType === "PAGAMENTO_FATURA" || PAGAMENTO_NO_CARTAO.test(descricao))) {
     return null;
   }

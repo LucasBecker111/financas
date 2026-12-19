@@ -13,6 +13,7 @@ import {
   cartaoDaTransacao,
   ajusteDaPrevisao,
   ehTransferenciaPropria,
+  creditosRepetidos,
   toleranciaPagamento,
 } from "./mapear.ts";
 import type { PluggyFatura, PluggyTransacao } from "./api.ts";
@@ -320,5 +321,30 @@ describe("transferência entre contas do mesmo dono", () => {
     const outro = { payer: { documentNumber: { value: "11122233344" } }, receiver: { documentNumber: { value: "99988877766" } } };
     assert.equal(ehTransferenciaPropria({ category: "Transfer - PIX", paymentData: outro }), false);
     assert.equal(ehTransferenciaPropria({ category: null, paymentData: null }), false);
+  });
+});
+
+describe("Caixa: cashback e créditos repetidos", () => {
+  const ctx = { cartaoId: "c1", vencimentoPorFatura: new Map<string, string>() };
+  it("débito de cashback é ignorado; o crédito de cashback fica", () => {
+    assert.equal(mapearTransacaoCartao(tx({ description: "CASHBACK ANUIDADE GASTOS TIT", amount: 68.75 }), ctx), null);
+    const credito = mapearTransacaoCartao(tx({ description: "CASHBACK ANUIDADE GASTOS TIT", type: "CREDIT", amount: -68.75 }), ctx);
+    assert.equal(credito?.valor_centavos, 6875);
+  });
+
+  it("crédito igual ao da fatura anterior é repetição, contando um a um", () => {
+    const faturas = [
+      { id: "nov", dueDate: "2026-11-05T00:00:00.000Z" },
+      { id: "dez", dueDate: "2026-12-05T00:00:00.000Z" },
+    ] as PluggyFatura[];
+    const estorno = (id: string, bill: string) =>
+      tx({ id, type: "CREDIT", amount: -472.91, description: "AMERICAN AIR*capt", date: "2026-10-03T00:00:00.000Z", creditCardMetadata: { billId: bill, cardNumber: "4757" } });
+    const pg = (id: string, bill: string) =>
+      tx({ id, type: "CREDIT", amount: -70.01, description: "PG *INDUSTRIA E C", date: "2026-08-05T00:00:00.000Z", creditCardMetadata: { billId: bill, cardNumber: "9622" } });
+    const r = creditosRepetidos(
+      [estorno("n1", "nov"), estorno("n2", "nov"), estorno("d1", "dez"), estorno("d2", "dez"), pg("n3", "nov"), pg("d3", "dez"), pg("d4", "dez")],
+      faturas,
+    );
+    assert.deepEqual([...r].sort(), ["d1", "d2", "d3"]);
   });
 });

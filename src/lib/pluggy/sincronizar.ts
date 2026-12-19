@@ -16,6 +16,7 @@ import {
   agruparParcelas,
   cartaoDaTransacao,
   ajusteDaPrevisao,
+  creditosRepetidos,
   centavos,
   dataLocal,
   diasDoCartao,
@@ -129,8 +130,10 @@ export async function sincronizarConexao(
       const porFinal = new Map((adicionais ?? []).map((a) => [a.final as string, a.id as string]));
       const transacoes = await buscarTransacoes(acc.id);
       const ajustePrevisao = ajusteDaPrevisao(transacoes, faturas);
+      const repetidos = creditosRepetidos(transacoes, faturas);
       const linhas = agruparParcelas(
         transacoes
+          .filter((t) => !repetidos.has(t.id))
           .map((t) =>
             mapearTransacaoCartao(t, {
               cartaoId: cartaoDaTransacao(t, cartao.id, porFinal),
