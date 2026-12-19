@@ -25,6 +25,7 @@ import { arvore, COLUNAS_CATEGORIA, nomeCompleto, type Categoria } from "@/lib/c
 import { OpcoesCategoria } from "@/components/categorias";
 import { criarLancamento } from "./acoes";
 import { CategoriaRapida, FiltroCategoria } from "./categoria-rapida";
+import { BarraLote, CaixaLinha, CaixaTodos, SelecaoLote } from "./selecao-lote";
 
 export default function Pagina(props: PageProps<"/lancamentos">) {
   return (
@@ -86,6 +87,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
 
   const { entradas, saidas } = resumo(lancamentos);
   // Soma do filtro: o que entra no resultado (sem transferências e pagamentos de fatura).
+  const lote = categorias.length > 0; // seleção em lote serve para trocar categoria
   const somaFiltro = lancamentos.filter(contaNoResultado).reduce((s, l) => s + Number(l.valor_centavos), 0);
   const nomeFiltro =
     filtro === "sem" ? "Sem categoria" : filtro && porId.get(filtro) ? nomeCompleto(porId.get(filtro)!, porId) : null;
@@ -229,6 +231,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
           </div>
         )}
 
+        <SelecaoLote key={`${mes}|${filtro}`}>
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-4">
             <div className="flex min-w-0 items-center gap-3">
@@ -259,8 +262,13 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
             <table className="w-full table-fixed text-sm">
               <thead>
                 <tr className="border-b border-border text-xs text-muted-foreground">
-                  <th className="hidden w-28 py-3 ps-5 text-start font-medium sm:table-cell">Data</th>
-                  <th className="py-3 ps-5 text-start font-medium sm:ps-2">Descrição</th>
+                  {lote && (
+                    <th className="w-10 py-3 ps-5 text-start font-medium">
+                      <CaixaTodos ids={lancamentos.map((l) => l.id)} />
+                    </th>
+                  )}
+                  <th className={cn("hidden w-28 py-3 text-start font-medium sm:table-cell", lote ? "ps-2" : "ps-5")}>Data</th>
+                  <th className={cn("py-3 text-start font-medium sm:ps-2", lote ? "ps-2" : "ps-5")}>Descrição</th>
                   {categorias.length > 0 && (
                     <th className="hidden w-48 py-3 pe-3 text-start font-medium md:table-cell">Categoria</th>
                   )}
@@ -274,10 +282,12 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
                     key={l.id}
                     l={l}
                     mes={mes}
+                    selecao={lote ? <CaixaLinha id={l.id} descricao={l.descricao} /> : null}
                     onde={nome.get(l.conta_id ?? l.cartao_id ?? "") ?? ""}
                     categoria={
                       categorias.length > 0 ? (
                         <CategoriaRapida
+                          key={`${l.id}-${l.categoria_id ?? ""}`}
                           id={l.id}
                           categoriaId={l.categoria_id ?? null}
                           grupos={grupos}
@@ -296,6 +306,8 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
             </p>
           )}
         </div>
+        {lote && <BarraLote grupos={grupos} />}
+        </SelecaoLote>
       </div>
     </>
   );
@@ -330,12 +342,14 @@ function corDa(id: string | null | undefined, porId: Map<string, Categoria>): st
 function Linha({
   l,
   mes,
+  selecao,
   onde,
   categoria,
   nomeCategoria,
 }: {
   l: LancamentoLinha;
   mes: string;
+  selecao: React.ReactNode;
   onde: string;
   categoria: React.ReactNode;
   nomeCategoria: string | null;
@@ -352,8 +366,11 @@ function Linha({
 
   return (
     <tr className="relative border-b border-border transition-colors last:border-0 hover:bg-muted">
-      <td className="hidden py-2.5 ps-5 text-muted-foreground tabular-nums sm:table-cell">{dataBr(l.data)}</td>
-      <td className="max-w-0 py-2.5 ps-5 sm:ps-2">
+      {selecao && <td className="py-2.5 ps-5">{selecao}</td>}
+      <td className={cn("hidden py-2.5 text-muted-foreground tabular-nums sm:table-cell", selecao ? "ps-2" : "ps-5")}>
+        {dataBr(l.data)}
+      </td>
+      <td className={cn("max-w-0 py-2.5 sm:ps-2", selecao ? "ps-2" : "ps-5")}>
         <div className="flex items-center gap-3">
           <span className={cn("grid size-8 shrink-0 place-items-center rounded-full", corIcone)}>
             <Icone className="size-4" />

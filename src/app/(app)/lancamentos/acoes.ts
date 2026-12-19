@@ -184,6 +184,44 @@ export async function definirCategoria(id: string, categoriaId: string | null) {
   revalidatePath("/", "layout");
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Categoria em lote: grava nos lançamentos marcados; compra parcelada leva todas as parcelas
+ * (como no seletor de cada linha). Devolve quantos lançamentos marcados foram alterados.
+ */
+export async function definirCategoriaEmLote(ids: string[], categoriaId: string | null): Promise<number> {
+  const { supabase } = await exigirUsuario();
+  const validos = [...new Set(ids)].filter((id) => UUID.test(id));
+  if (!validos.length) return 0;
+  if (validos.length > 5000) throw new Error("Selecione no máximo 5.000 lançamentos de uma vez.");
+  if (categoriaId !== null && !UUID.test(categoriaId)) throw new Error("Categoria inválida.");
+  const BLOCO = 200; // ids por chamada, para a URL não ficar grande demais
+  const compras = new Set<string>();
+  let alterados = 0;
+  for (let i = 0; i < validos.length; i += BLOCO) {
+    const bloco = validos.slice(i, i + BLOCO);
+    const { data, error } = await supabase
+      .from("lancamentos")
+      .update({ categoria_id: categoriaId })
+      .in("id", bloco)
+      .select("compra_id");
+    if (error) throw new Error(`Não foi possível salvar a categoria: ${error.message}`);
+    alterados += data?.length ?? 0;
+    for (const l of data ?? []) if (l.compra_id) compras.add(l.compra_id);
+  }
+  const listaCompras = [...compras];
+  for (let i = 0; i < listaCompras.length; i += BLOCO) {
+    const { error } = await supabase
+      .from("lancamentos")
+      .update({ categoria_id: categoriaId })
+      .in("compra_id", listaCompras.slice(i, i + BLOCO));
+    if (error) throw new Error(`Não foi possível salvar a categoria nas parcelas: ${error.message}`);
+  }
+  revalidatePath("/", "layout");
+  return alterados;
+}
+
 export async function excluirLancamento(id: string, f: FormData) {
   const { supabase } = await exigirUsuario();
   const linha = await carregar(supabase, id);

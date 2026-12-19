@@ -153,22 +153,10 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
             </Link>
           </div>
 
-          {v.variaveis.map((g) => (
+          {/* Fixo/variável é só classificação: cada subcategoria fica no seu grupo. */}
+          {v.grupos.map((g) => (
             <Grupo key={g.id} grupo={g} />
           ))}
-
-          {v.fixos.grupos.length > 0 && (
-            <Bloco
-              icone={<LockIcon className="size-4" />}
-              titulo="Fixos"
-              direita={`${formatarReais(v.fixos.consumido)} de ${formatarReais(v.fixos.previsto)}`}
-              razao={v.fixos.previsto ? v.fixos.consumido / v.fixos.previsto : 0}
-              fixo
-              rodape={`reservado ${formatarReais(v.fixos.comprometido)}`}
-            >
-              {v.fixos.grupos.flatMap((g) => g.subs.map((s) => <Linha key={s.id} linha={s} cor={g.cor} fixo grupo={g.nome} />))}
-            </Bloco>
-          )}
 
           {v.parcelas.itens.length > 0 && (
             <Bloco
@@ -264,7 +252,12 @@ function Grupo({ grupo: g }: { grupo: BlocoGrupo }) {
             <Barra razao={razao} />
           </span>
           <span className="mt-1 block text-end text-[11px] text-muted-foreground tabular-nums">
-            <Sobra linha={g} />
+            {g.subs.some((s) => !s.fixa) && <Sobra linha={g} />}
+            {g.reservado > 0 && (
+              <span>
+                {g.subs.some((s) => !s.fixa) ? " · " : ""}fixos {formatarReais(g.reservado)} reservados
+              </span>
+            )}
           </span>
         </span>
         <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
@@ -278,7 +271,8 @@ function Grupo({ grupo: g }: { grupo: BlocoGrupo }) {
   );
 }
 
-function Linha({ linha: s, cor, fixo, grupo }: { linha: LinhaCategoria; cor: string | null; fixo?: boolean; grupo?: string }) {
+function Linha({ linha: s, cor }: { linha: LinhaCategoria; cor: string | null }) {
+  const fixo = s.fixa;
   const razao = s.previsto ? s.consumido / s.previsto : s.consumido > 0 ? 2 : 0;
   return (
     <li className="py-2 ps-14 pe-5">
@@ -286,7 +280,12 @@ function Linha({ linha: s, cor, fixo, grupo }: { linha: LinhaCategoria; cor: str
         <span className="flex min-w-0 items-center gap-2">
           <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: cor ?? "#64748b" }} />
           <span className="truncate">{s.nome}</span>
-          {grupo && <span className="hidden truncate text-xs text-muted-foreground sm:inline">{grupo}</span>}
+          {fixo && (
+            <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+              <LockIcon className="size-2.5" aria-hidden />
+              fixo
+            </span>
+          )}
         </span>
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
           <strong className="text-foreground">{formatarReais(s.consumido)}</strong> de {formatarReais(s.previsto)}
@@ -295,11 +294,9 @@ function Linha({ linha: s, cor, fixo, grupo }: { linha: LinhaCategoria; cor: str
       <span className="mt-1.5 block">
         <Barra razao={razao} fixo={fixo} fina />
       </span>
-      {!fixo && (
-        <span className="mt-0.5 block text-end text-[11px] text-muted-foreground tabular-nums">
-          <Sobra linha={s} />
-        </span>
-      )}
+      <span className="mt-0.5 block text-end text-[11px] text-muted-foreground tabular-nums">
+        {fixo ? "reservado" : <Sobra linha={s} />}
+      </span>
     </li>
   );
 }

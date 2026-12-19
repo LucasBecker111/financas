@@ -43,9 +43,14 @@ export type LinhaCategoria = {
   previsto: number; // limite (variável) ou valor previsto (fixa)
   consumido: number;
   sobra: number; // variável: previsto − consumido; fixa: 0 (já reservado)
+  fixa?: boolean; // fixo/variável é só uma classificação: a linha fica no seu grupo
 };
 
-export type BlocoGrupo = LinhaCategoria & { cor: string | null; subs: LinhaCategoria[] };
+export type BlocoGrupo = LinhaCategoria & {
+  cor: string | null;
+  subs: LinhaCategoria[];
+  reservado: number; // fixos do grupo: maior entre previsto e consumido
+};
 
 export type Parcela = {
   id: string;
@@ -62,6 +67,8 @@ export type VisaoDoMes = {
   aporte: number;
   fixos: { previsto: number; consumido: number; comprometido: number; grupos: BlocoGrupo[] };
   variaveis: BlocoGrupo[];
+  /** Cada grupo com todas as subcategorias (fixas e variáveis juntas), para a tela. */
+  grupos: BlocoGrupo[];
   parcelas: { total: number; itens: Parcela[] };
   semCategoria: number;
   livre: number; // receitas − aporte − fixos − limites variáveis − parcelas − sem categoria
@@ -122,7 +129,7 @@ export function visaoDoMes(p: {
   const linha = (c: Categoria): LinhaCategoria => {
     const previsto = p.orcado.get(c.id) ?? 0;
     const consumido = consumo.get(c.id) ?? 0;
-    return { id: c.id, nome: c.nome, previsto, consumido, sobra: c.fixa ? 0 : previsto - consumido };
+    return { id: c.id, nome: c.nome, previsto, consumido, sobra: c.fixa ? 0 : previsto - consumido, fixa: !!c.fixa };
   };
   const bloco = (g: Categoria, subs: LinhaCategoria[]): BlocoGrupo => ({
     id: g.id,
@@ -132,10 +139,12 @@ export function visaoDoMes(p: {
     previsto: somaDe(subs, (s) => s.previsto),
     consumido: somaDe(subs, (s) => s.consumido),
     sobra: somaDe(subs, (s) => s.sobra),
+    reservado: somaDe(subs, (s) => (s.fixa ? Math.max(s.previsto, s.consumido) : 0)),
   });
 
   const fixos: BlocoGrupo[] = [];
   const variaveis: BlocoGrupo[] = [];
+  const grupos: BlocoGrupo[] = [];
   for (const g of arvore(p.categorias.filter((c) => c.tipo === "despesa"))) {
     const itens: Categoria[] = g.subcategorias.length ? g.subcategorias : [g];
     const fix = itens.filter((c) => c.fixa).map(linha);
@@ -145,6 +154,10 @@ export function visaoDoMes(p: {
     if (direto) vari.push({ id: g.id, nome: `${g.nome} (sem subcategoria)`, previsto: 0, consumido: direto, sobra: -direto });
     if (fix.length) fixos.push(bloco(g, fix));
     if (vari.length) variaveis.push(bloco(g, vari));
+    // Na tela, a ordem das subcategorias é a do cadastro (fixas e variáveis misturadas).
+    const ordem = new Map(itens.map((c, i) => [c.id, i]));
+    const todas = [...fix, ...vari].sort((a, b) => (ordem.get(a.id) ?? itens.length) - (ordem.get(b.id) ?? itens.length));
+    if (todas.length) grupos.push(bloco(g, todas));
   }
 
   const fixoPrevisto = somaDe(fixos, (g) => g.previsto);
@@ -161,6 +174,7 @@ export function visaoDoMes(p: {
     aporte: p.meta,
     fixos: { previsto: fixoPrevisto, consumido: fixoConsumido, comprometido: fixoComprometido, grupos: fixos },
     variaveis,
+    grupos,
     parcelas: { total: totalParcelas, itens: parcelas.sort((a, b) => b.valor - a.valor) },
     semCategoria,
     livre,

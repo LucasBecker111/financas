@@ -98,6 +98,30 @@ describe("tela Mês", () => {
     assert.deepEqual(v.variaveis.find((g) => g.id === "casa")!.subs.map((s) => s.id), ["faxina"]);
   });
 
+  it("fixo é só classificação: na tela, Aluguel fica dentro de Casa junto com Faxina", () => {
+    const v = visaoDoMes({
+      mes: "2027-01",
+      categorias,
+      orcado,
+      meta: 0,
+      lancamentos: [l(-450000, "aluguel", { cartao_id: null, conta_id: "itau" })],
+    });
+    const casa = v.grupos.find((g) => g.id === "casa")!;
+    assert.deepEqual(
+      casa.subs.map((s) => [s.id, s.fixa]).sort(),
+      [
+        ["aluguel", true],
+        ["faxina", false],
+      ],
+    );
+    assert.equal(casa.reservado, 450000); // fixos do grupo: maior entre previsto e consumido
+    assert.equal(casa.consumido, 450000);
+    // Sobra do grupo conta só as variáveis (o fixo já está reservado).
+    assert.equal(casa.sobra, v.variaveis.find((g) => g.id === "casa")!.sobra);
+    // Todo grupo de despesa com subcategoria aparece uma vez só.
+    assert.equal(new Set(v.grupos.map((g) => g.id)).size, v.grupos.length);
+  });
+
   it("receita: previsto ou recebido, o maior; entrada sem categoria na conta conta como receita", () => {
     const v = visaoDoMes({
       mes: "2027-01",
