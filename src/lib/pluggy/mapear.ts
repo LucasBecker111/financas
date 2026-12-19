@@ -39,12 +39,18 @@ export function centavos(reais: number): number {
   return Math.round(Math.abs(reais) * 100);
 }
 
-/** DEBIT = sai dinheiro (negativo); CREDIT = entra (positivo). Vale para conta e cartão. */
-export function valorComSinal(t: Pick<PluggyTransacao, "type" | "amount">): number {
-  const v = centavos(t.amount);
+/**
+ * DEBIT = sai dinheiro (negativo); CREDIT = entra (positivo). Vale para conta e cartão.
+ * Compra em outra moeda (ex.: 20.000 ARS): vale o valor na moeda da conta (R$ 77,02).
+ */
+export function valorComSinal(
+  t: Pick<PluggyTransacao, "type" | "amount" | "amountInAccountCurrency">,
+): number {
+  const bruto = t.amountInAccountCurrency ?? t.amount;
+  const v = centavos(bruto);
   if (t.type === "DEBIT") return -v;
   if (t.type === "CREDIT") return v;
-  return -Math.round(t.amount * 100); // sem tipo: positivo no Pluggy = despesa
+  return -Math.round(bruto * 100); // sem tipo: positivo no Pluggy = despesa
 }
 
 function dia(data: string): number {
@@ -265,14 +271,26 @@ export function faturaPeloValor(
   centavos: number,
   ctx: { conexaoId: string; cartoes: CartaoParaPagamento[] },
 ): { cartaoId: string; vencimento: string } | null {
-  const achados = ctx.cartoes.flatMap((c) => {
-    const iguais = (c.valores ?? []).filter((f) => f.centavos === centavos).map((f) => f.vencimento);
-    const vencimento = faturaPaga(dataPagamento, iguais);
-    return vencimento ? [{ cartaoId: c.id, vencimento, mesmoBanco: c.conexao_id === ctx.conexaoId }] : [];
-  });
-  const doBanco = achados.filter((a) => a.mesmoBanco);
-  const unico = doBanco.length === 1 ? doBanco[0] : achados.length === 1 ? achados[0] : null;
-  return unico && { cartaoId: unico.cartaoId, vencimento: unico.vencimento };
+  // Valor exato primeiro; senão, poucos centavos de diferença (o banco às vezes debita centavos a menos).
+  for (const aceitaDiferenca of [false, true]) {
+    const achados = ctx.cartoes.flatMap((c) => {
+      const perto = (c.valores ?? [])
+        .filter((f) => Math.abs(f.centavos - centavos) <= (aceitaDiferenca ? toleranciaPagamento(f.centavos) : 0))
+        .map((f) => f.vencimento);
+      const vencimento = faturaPaga(dataPagamento, perto);
+      return vencimento ? [{ cartaoId: c.id, vencimento, mesmoBanco: c.conexao_id === ctx.conexaoId }] : [];
+    });
+    const doBanco = achados.filter((a) => a.mesmoBanco);
+    const unico = doBanco.length === 1 ? doBanco[0] : achados.length === 1 ? achados[0] : null;
+    if (unico) return { cartaoId: unico.cartaoId, vencimento: unico.vencimento };
+    if (achados.length) return null; // mais de um candidato: não chuta
+  }
+  return null;
+}
+
+/** Diferença aceita entre o pagamento e o total da fatura: 0,1% do total, no máximo R$ 1,00 (centavos). */
+export function toleranciaPagamento(totalCentavos: number): number {
+  return Math.min(100, Math.floor(totalCentavos / 1000));
 }
 
 /** Fatura paga: a de vencimento mais próximo a partir de 10 dias antes do pagamento (até 45 dias depois). */

@@ -1,0 +1,192 @@
+// Tela Mês: quanto ainda dá para gastar no mês das faturas que estou formando agora.
+//
+//   ainda posso gastar = receitas previstas − aporte (meta)
+//                        − fixos (maior entre previsto e já consumido)
+//                        − variáveis já consumidos − parcelas − gastos sem categoria
+//
+// É igual à soma das sobras das categorias variáveis (limite − consumido) mais o
+// "Livre" (o que não foi orçado). Regime de caixa: tudo pelo `mes_caixa`
+// (compra no cartão conta no mês do vencimento da fatura). Pagamento de fatura e
+// transferência ficam fora (contaNoResultado). Parcelas (compra_id) ficam só no
+// bloco Parcelas, mesmo com categoria.
+import { contaNoResultado } from "./lancamentos.ts";
+import { arvore, folhas, type Categoria } from "./categorias.ts";
+import { somarMeses } from "./datas.ts";
+
+/** Dia em que as compras do mês passam a cair na fatura do mês seguinte (cartão principal). */
+export const DIA_DA_VIRADA = 25;
+
+/** Mês padrão da tela: o seguinte; a partir do dia 25, o depois dele. */
+export function mesPadrao(hoje: string): string {
+  const mes = hoje.slice(0, 7);
+  return somarMeses(mes, Number(hoje.slice(8, 10)) >= DIA_DA_VIRADA ? 2 : 1);
+}
+
+export type LancMes = {
+  id?: string;
+  descricao?: string;
+  valor_centavos: number;
+  mes_caixa: string; // YYYY-MM-01
+  data: string;
+  tipo: string;
+  categoria_id: string | null;
+  cartao_id: string | null;
+  conta_id: string | null;
+  compra_id?: string | null;
+  parcela_numero?: number | null;
+  parcela_total?: number | null;
+};
+
+export type LinhaCategoria = {
+  id: string;
+  nome: string;
+  previsto: number; // limite (variável) ou valor previsto (fixa)
+  consumido: number;
+  sobra: number; // variável: previsto − consumido; fixa: 0 (já reservado)
+};
+
+export type BlocoGrupo = LinhaCategoria & { cor: string | null; subs: LinhaCategoria[] };
+
+export type Parcela = {
+  id: string;
+  descricao: string;
+  numero: number | null;
+  total: number | null;
+  cartao_id: string | null;
+  valor: number;
+};
+
+export type VisaoDoMes = {
+  receitas: number; // previstas (ou recebidas, se maior)
+  receitasRecebidas: number;
+  aporte: number;
+  fixos: { previsto: number; consumido: number; comprometido: number; grupos: BlocoGrupo[] };
+  variaveis: BlocoGrupo[];
+  parcelas: { total: number; itens: Parcela[] };
+  semCategoria: number;
+  livre: number; // receitas − aporte − fixos − limites variáveis − parcelas − sem categoria
+  disponivel: number; // livre + soma das sobras variáveis
+};
+
+const somaDe = <T>(xs: T[], f: (x: T) => number) => xs.reduce((s, x) => s + f(x), 0);
+
+export function visaoDoMes(p: {
+  mes: string; // YYYY-MM
+  categorias: Categoria[];
+  lancamentos: LancMes[]; // pode ter outros meses; só os do mês contam
+  orcado: Map<string, number>; // categoria -> previsto no mês
+  meta: number;
+}): VisaoDoMes {
+  const porId = new Map(p.categorias.map((c) => [c.id, c]));
+  const doMes = p.lancamentos.filter((l) => l.mes_caixa.startsWith(p.mes) && contaNoResultado(l));
+
+  let receitasReal = 0; // receitas sem categoria ou acima do previsto entram pelo realizado
+  let semCategoria = 0;
+  const consumo = new Map<string, number>(); // categoria -> consumido (despesa positiva; receita positiva)
+  const parcelas: Parcela[] = [];
+
+  for (const l of doMes) {
+    const v = Number(l.valor_centavos);
+    if (l.compra_id) {
+      parcelas.push({
+        id: l.id ?? `${l.compra_id}-${l.parcela_numero}`,
+        descricao: l.descricao ?? "Parcela",
+        numero: l.parcela_numero ?? null,
+        total: l.parcela_total ?? null,
+        cartao_id: l.cartao_id,
+        valor: -v,
+      });
+      continue;
+    }
+    const cat = l.categoria_id ? porId.get(l.categoria_id) : undefined;
+    if (!cat) {
+      if (v > 0 && !l.cartao_id) receitasReal += v; // entrada na conta sem categoria
+      else semCategoria -= v; // gasto sem categoria (estorno no cartão abate)
+      continue;
+    }
+    consumo.set(cat.id, (consumo.get(cat.id) ?? 0) + (cat.tipo === "despesa" ? -v : v));
+  }
+
+  // Receitas: o maior entre previsto e recebido, por categoria.
+  const ehFolha = new Set(folhas(p.categorias).map((c) => c.id));
+  let receitas = receitasReal;
+  let receitasRecebidas = receitasReal;
+  for (const c of p.categorias) {
+    if (c.tipo !== "receita") continue;
+    const recebido = consumo.get(c.id) ?? 0;
+    receitasRecebidas += recebido;
+    receitas += ehFolha.has(c.id) ? Math.max(p.orcado.get(c.id) ?? 0, recebido) : recebido;
+  }
+
+  // Despesas por grupo, separando fixas e variáveis.
+  const linha = (c: Categoria): LinhaCategoria => {
+    const previsto = p.orcado.get(c.id) ?? 0;
+    const consumido = consumo.get(c.id) ?? 0;
+    return { id: c.id, nome: c.nome, previsto, consumido, sobra: c.fixa ? 0 : previsto - consumido };
+  };
+  const bloco = (g: Categoria, subs: LinhaCategoria[]): BlocoGrupo => ({
+    id: g.id,
+    nome: g.nome,
+    cor: g.cor,
+    subs,
+    previsto: somaDe(subs, (s) => s.previsto),
+    consumido: somaDe(subs, (s) => s.consumido),
+    sobra: somaDe(subs, (s) => s.sobra),
+  });
+
+  const fixos: BlocoGrupo[] = [];
+  const variaveis: BlocoGrupo[] = [];
+  for (const g of arvore(p.categorias.filter((c) => c.tipo === "despesa"))) {
+    const itens: Categoria[] = g.subcategorias.length ? g.subcategorias : [g];
+    const fix = itens.filter((c) => c.fixa).map(linha);
+    const vari = itens.filter((c) => !c.fixa).map(linha);
+    // Lançado direto num grupo que tem subcategorias: conta como variável sem limite.
+    const direto = g.subcategorias.length ? (consumo.get(g.id) ?? 0) : 0;
+    if (direto) vari.push({ id: g.id, nome: `${g.nome} (sem subcategoria)`, previsto: 0, consumido: direto, sobra: -direto });
+    if (fix.length) fixos.push(bloco(g, fix));
+    if (vari.length) variaveis.push(bloco(g, vari));
+  }
+
+  const fixoPrevisto = somaDe(fixos, (g) => g.previsto);
+  const fixoConsumido = somaDe(fixos, (g) => g.consumido);
+  const fixoComprometido = somaDe(fixos, (g) => somaDe(g.subs, (s) => Math.max(s.previsto, s.consumido)));
+  const limites = somaDe(variaveis, (g) => g.previsto);
+  const totalParcelas = somaDe(parcelas, (x) => x.valor);
+  const livre = receitas - p.meta - fixoComprometido - limites - totalParcelas - semCategoria;
+  const disponivel = livre + somaDe(variaveis, (g) => g.sobra);
+
+  return {
+    receitas,
+    receitasRecebidas,
+    aporte: p.meta,
+    fixos: { previsto: fixoPrevisto, consumido: fixoConsumido, comprometido: fixoComprometido, grupos: fixos },
+    variaveis,
+    parcelas: { total: totalParcelas, itens: parcelas.sort((a, b) => b.valor - a.valor) },
+    semCategoria,
+    livre,
+    disponivel,
+  };
+}
+
+/** Quanto ainda falta entrar e sair num mês em andamento (para o saldo previsto no fim do mês). */
+export function restanteDoMes(v: VisaoDoMes) {
+  return {
+    receitas: Math.max(0, v.receitas - v.receitasRecebidas),
+    fixos: somaDe(v.fixos.grupos, (g) => somaDe(g.subs, (s) => Math.max(0, s.previsto - s.consumido))),
+  };
+}
+
+/** Tudo o que já sai no mês: fixos (previsto ou mais), variáveis consumidos, parcelas e sem categoria. */
+export function comprometidoNoMes(v: VisaoDoMes): number {
+  return v.fixos.comprometido + somaDe(v.variaveis, (g) => g.consumido) + v.parcelas.total + v.semCategoria;
+}
+
+/**
+ * O mês seguinte está coberto? Saldo previsto no fim do mês atual contra as saídas
+ * já previstas do mês seguinte.
+ */
+export function cobertura(saldoPrevistoFim: number, saidasProximoMes: number) {
+  const sobra = saldoPrevistoFim - saidasProximoMes;
+  const percentual = saidasProximoMes > 0 ? Math.round((saldoPrevistoFim / saidasProximoMes) * 100) : null;
+  return { sobra, percentual, coberto: sobra >= 0 };
+}

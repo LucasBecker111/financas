@@ -1,0 +1,80 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { parcelasPrevistas, previstoPorMes, type ParcelaConhecida } from "./parcelas-previstas.ts";
+
+const cartoes = new Map([["santander", { diaFechamento: 3, diaVencimento: 10 }]]);
+
+const p = (numero: number, vencimento: string, extra: Partial<ParcelaConhecida> = {}): ParcelaConhecida => ({
+  id: `l${numero}`,
+  compra_id: "anuidade",
+  cartao_id: "santander",
+  descricao: "ANUIDADE DIFERENCIADA",
+  data: "2026-01-03",
+  parcela_numero: numero,
+  parcela_total: 12,
+  valor_centavos: -6800,
+  vencimento_fatura: vencimento,
+  ...extra,
+});
+
+describe("parcelas previstas", () => {
+  it("projeta da última parcela conhecida até a última, uma por fatura", () => {
+    const r = parcelasPrevistas([p(10, "2026-11-10"), p(11, "2026-12-10")], cartoes);
+    assert.deepEqual(
+      r.map((x) => [x.numero, x.vencimento, x.mes_caixa, x.valor_centavos]),
+      [[12, "2027-01-10", "2027-01-01", -6800]],
+    );
+    assert.equal(r[0].id, "prevista:anuidade:12");
+  });
+
+  it("compra já completa, à vista ou sem fatura não gera previsão", () => {
+    const r = parcelasPrevistas(
+      [
+        p(12, "2027-01-10"),
+        p(1, "2026-12-10", { compra_id: null, parcela_numero: null, parcela_total: null }),
+        p(2, null as unknown as string, { compra_id: "x", vencimento_fatura: null }),
+      ],
+      cartoes,
+    );
+    assert.deepEqual(r, []);
+  });
+
+  it("vira o ano e soma por mês de vencimento", () => {
+    const r = parcelasPrevistas(
+      [
+        p(3, "2026-11-10", { compra_id: "tv", parcela_total: 5, valor_centavos: -20000, descricao: "TV" }),
+        p(11, "2026-12-10"),
+      ],
+      cartoes,
+    );
+    assert.deepEqual(
+      r.map((x) => `${x.descricao} ${x.numero}/${x.total} ${x.vencimento}`),
+      ["ANUIDADE DIFERENCIADA 12/12 2027-01-10", "TV 4/5 2026-12-10", "TV 5/5 2027-01-10"].sort((a, b) =>
+        a.slice(-10).localeCompare(b.slice(-10)) || a.localeCompare(b),
+      ),
+    );
+    assert.deepEqual([...previstoPorMes(r)], [["2026-12", 20000], ["2027-01", 26800]]);
+  });
+
+  it("parcelas da mesma série com datas e compras diferentes (anuidade) contam como uma série só", () => {
+    const r = parcelasPrevistas(
+      [
+        p(3, "2026-04-10", { compra_id: "a3", data: "2026-04-02" }),
+        p(11, "2026-12-10", { compra_id: "a11", data: "2026-12-03" }),
+      ],
+      cartoes,
+    );
+    assert.deepEqual(r.map((x) => `${x.numero} ${x.vencimento}`), ["12 2027-01-10"]);
+  });
+
+  it("não prevê faturas que já fecharam", () => {
+    const r = parcelasPrevistas([p(5, "2026-05-10", { parcela_total: 10 })], cartoes, "2027-01");
+    assert.deepEqual(r, []); // 6..10 cairiam de jun a out/2026
+    const r2 = parcelasPrevistas([p(5, "2026-10-10", { parcela_total: 10 })], cartoes, "2027-01");
+    assert.deepEqual(r2.map((x) => x.numero), [8, 9, 10]);
+  });
+
+  it("cartão desconhecido é ignorado", () => {
+    assert.deepEqual(parcelasPrevistas([p(1, "2026-12-10", { cartao_id: "outro" })], cartoes), []);
+  });
+});

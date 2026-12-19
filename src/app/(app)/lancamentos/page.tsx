@@ -21,7 +21,10 @@ import {
 } from "@/components/comum";
 import { COLUNAS_LANCAMENTO, contaNoResultado, resumo, type LancamentoLinha } from "@/lib/lancamentos";
 import { cn } from "@/lib/utils";
+import { arvore, COLUNAS_CATEGORIA, nomeCompleto, type Categoria } from "@/lib/categorias";
+import { OpcoesCategoria } from "@/components/categorias";
 import { criarLancamento } from "./acoes";
+import { CategoriaRapida, FiltroCategoria } from "./categoria-rapida";
 
 export default function Pagina(props: PageProps<"/lancamentos">) {
   return (
@@ -41,16 +44,41 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
   const dataHoje = hoje();
   const mes = ehMes(sp.mes) ? sp.mes : mesDe(dataHoje);
 
-  const [lancR, contasR, cartoesR] = await Promise.all([
-    supabase
-      .from("lancamentos")
-      .select(COLUNAS_LANCAMENTO)
-      .eq("mes_caixa", `${mes}-01`)
-      .order("data", { ascending: false })
-      .order("created_at", { ascending: false }),
+  const catR = await supabase.from("categorias").select(COLUNAS_CATEGORIA);
+  const categorias = (catR.data ?? []) as Categoria[];
+  const grupos = arvore(categorias);
+  const porId = new Map(categorias.map((c) => [c.id, c]));
+
+  // Filtro: "sem", um grupo (ele e as subcategorias) ou uma subcategoria.
+  const filtro = typeof sp.categoria === "string" ? sp.categoria : "";
+  const doFiltro = filtro && filtro !== "sem" ? [filtro, ...categorias.filter((c) => c.grupo_id === filtro).map((c) => c.id)] : [];
+
+  let consulta = supabase.from("lancamentos").select(COLUNAS_LANCAMENTO).eq("mes_caixa", `${mes}-01`);
+  if (filtro === "sem") consulta = consulta.is("categoria_id", null);
+  else if (doFiltro.length) consulta = consulta.in("categoria_id", doFiltro);
+
+  const [lancR, contasR, cartoesR, semR, resumoR] = await Promise.all([
+    consulta.order("data", { ascending: false }).order("created_at", { ascending: false }),
     supabase.from("contas").select("id, nome").order("nome"),
     supabase.from("cartoes").select("id, nome").order("nome"),
+    supabase
+      .from("lancamentos")
+      .select("id", { count: "exact", head: true })
+      .eq("mes_caixa", `${mes}-01`)
+      .is("categoria_id", null)
+      .not("tipo", "in", "(transferencia,pagamento_fatura)"),
+    supabase
+      .from("lancamentos")
+      .select("categoria_id, valor_centavos, tipo, cartao_id")
+      .eq("mes_caixa", `${mes}-01`)
+      .not("tipo", "in", "(transferencia,pagamento_fatura)"),
   ]);
+  const semCategoria = semR.count ?? 0;
+  const gastos = gastosPorGrupo(
+    (resumoR.data ?? []) as { categoria_id: string | null; valor_centavos: number; tipo: string; cartao_id: string | null }[],
+    porId,
+  );
+  const maiorGasto = Math.max(1, ...gastos.map((g) => g.valor));
   const lancamentos = (lancR.data ?? []) as LancamentoLinha[];
   const contas = (contasR.data ?? []) as { id: string; nome: string }[];
   const cartoes = (cartoesR.data ?? []) as { id: string; nome: string }[];
@@ -97,6 +125,33 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
           </p>
         </div>
 
+        {gastos.length > 0 && (
+          <div className="rounded-xl border border-border bg-card px-5 py-4 shadow-sm">
+            <p className="mb-3 text-sm font-semibold">Gastos por categoria</p>
+            <ul className="grid gap-x-8 gap-y-2.5 sm:grid-cols-2">
+              {gastos.map((g) => (
+                <li key={g.id}>
+                  <Link
+                    href={`/lancamentos?mes=${mes}${g.id === "sem" ? "&categoria=sem" : `&categoria=${g.id}`}`}
+                    className={cn("group block", filtro === g.id && "font-semibold")}
+                  >
+                    <span className="flex items-baseline justify-between gap-3 text-sm">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: g.cor }} />
+                        <span className={cn("truncate group-hover:text-primary", g.id === "sem" && "text-amber-600")}>{g.nome}</span>
+                      </span>
+                      <span className="shrink-0 tabular-nums">{formatarReais(g.valor)}</span>
+                    </span>
+                    <span className="mt-1 block h-1 overflow-hidden rounded-full bg-muted">
+                      <span className="block h-full rounded-full" style={{ width: `${(g.valor / maiorGasto) * 100}%`, backgroundColor: g.cor }} />
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {contas.length + cartoes.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             Cadastre uma conta ou cartão em{" "}
@@ -131,7 +186,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
                 <Campo rotulo="Parcelas">
                   <input name="parcelas" type="number" min={1} max={48} defaultValue={1} className={campo} />
                 </Campo>
-                <div className="sm:col-span-5">
+                <div className="sm:col-span-3">
                   <Campo rotulo="Conta ou cartão">
                     <select name="onde" required className={campo}>
                       {contas.length > 0 && (
@@ -155,6 +210,13 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
                     </select>
                   </Campo>
                 </div>
+                <div className="sm:col-span-2">
+                  <Campo rotulo="Categoria">
+                    <select name="categoria_id" defaultValue="" className={campo}>
+                      <OpcoesCategoria grupos={grupos} />
+                    </select>
+                  </Campo>
+                </div>
                 <div className="flex items-end">
                   <button className={`${botao} w-full`}>Lançar</button>
                 </div>
@@ -165,10 +227,15 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
 
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
           <div className="flex items-center justify-between border-b border-border px-5 py-4">
-            <p className="text-sm font-semibold">Lançamentos do mês</p>
-            <span className="text-xs text-muted-foreground tabular-nums">
-              {lancamentos.length} {lancamentos.length === 1 ? "lançamento" : "lançamentos"}
-            </span>
+            <div className="flex min-w-0 items-center gap-3">
+              <p className="text-sm font-semibold">Lançamentos do mês</p>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {lancamentos.length} {lancamentos.length === 1 ? "lançamento" : "lançamentos"}
+              </span>
+            </div>
+            {categorias.length > 0 && (
+              <FiltroCategoria key={filtro} mes={mes} atual={filtro} grupos={grupos} semCategoria={semCategoria} />
+            )}
           </div>
           {lancamentos.length ? (
             <table className="w-full table-fixed text-sm">
@@ -176,18 +243,39 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
                 <tr className="border-b border-border text-xs text-muted-foreground">
                   <th className="hidden w-28 py-3 ps-5 text-start font-medium sm:table-cell">Data</th>
                   <th className="py-3 ps-5 text-start font-medium sm:ps-2">Descrição</th>
-                  <th className="hidden w-64 py-3 text-start font-medium md:table-cell">Onde</th>
+                  {categorias.length > 0 && (
+                    <th className="hidden w-48 py-3 pe-3 text-start font-medium lg:table-cell">Categoria</th>
+                  )}
+                  <th className="hidden w-56 py-3 text-start font-medium md:table-cell">Onde</th>
                   <th className="w-32 py-3 pe-5 text-end font-medium sm:w-36">Valor</th>
                 </tr>
               </thead>
               <tbody>
                 {lancamentos.map((l) => (
-                  <Linha key={l.id} l={l} mes={mes} onde={nome.get(l.conta_id ?? l.cartao_id ?? "") ?? ""} />
+                  <Linha
+                    key={l.id}
+                    l={l}
+                    mes={mes}
+                    onde={nome.get(l.conta_id ?? l.cartao_id ?? "") ?? ""}
+                    categoria={
+                      categorias.length > 0 ? (
+                        <CategoriaRapida
+                          id={l.id}
+                          categoriaId={l.categoria_id ?? null}
+                          grupos={grupos}
+                          cor={corDa(l.categoria_id, porId)}
+                        />
+                      ) : null
+                    }
+                    nomeCategoria={l.categoria_id && porId.get(l.categoria_id) ? nomeCompleto(porId.get(l.categoria_id)!, porId) : null}
+                  />
                 ))}
               </tbody>
             </table>
           ) : (
-            <p className="py-16 text-center text-sm text-muted-foreground">Nenhum lançamento neste mês.</p>
+            <p className="py-16 text-center text-sm text-muted-foreground">
+              {filtro ? "Nenhum lançamento com essa categoria neste mês." : "Nenhum lançamento neste mês."}
+            </p>
           )}
         </div>
       </div>
@@ -195,7 +283,45 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
   );
 }
 
-function Linha({ l, mes, onde }: { l: LancamentoLinha; mes: string; onde: string }) {
+/** Gasto do mês por grupo (parcelas incluídas; estorno abate). Sem categoria vira "sem". */
+function gastosPorGrupo(
+  linhas: { categoria_id: string | null; valor_centavos: number; tipo: string; cartao_id: string | null }[],
+  porId: Map<string, Categoria>,
+) {
+  const soma = new Map<string, { id: string; nome: string; cor: string; valor: number }>();
+  for (const l of linhas) {
+    const v = Number(l.valor_centavos);
+    const c = l.categoria_id ? porId.get(l.categoria_id) : undefined;
+    if (c?.tipo === "receita" || (!c && v > 0 && !l.cartao_id)) continue;
+    const grupo = c ? (c.grupo_id ? porId.get(c.grupo_id) ?? c : c) : null;
+    const id = grupo?.id ?? "sem";
+    const atual = soma.get(id) ?? { id, nome: grupo?.nome ?? "Sem categoria", cor: grupo?.cor ?? "#f59e0b", valor: 0 };
+    atual.valor -= v;
+    soma.set(id, atual);
+  }
+  return [...soma.values()].filter((g) => g.valor > 0).sort((a, b) => b.valor - a.valor);
+}
+
+/** Cor do grupo da categoria (subcategoria usa a cor do grupo). */
+function corDa(id: string | null | undefined, porId: Map<string, Categoria>): string | null {
+  const c = id ? porId.get(id) : undefined;
+  if (!c) return null;
+  return (c.grupo_id ? porId.get(c.grupo_id)?.cor : c.cor) ?? "#64748b";
+}
+
+function Linha({
+  l,
+  mes,
+  onde,
+  categoria,
+  nomeCategoria,
+}: {
+  l: LancamentoLinha;
+  mes: string;
+  onde: string;
+  categoria: React.ReactNode;
+  nomeCategoria: string | null;
+}) {
   const valor = Number(l.valor_centavos);
   const noResultado = contaNoResultado(l);
   const Icone = !noResultado ? ArrowLeftRightIcon : valor >= 0 ? ArrowDownLeftIcon : ArrowUpRightIcon;
@@ -224,6 +350,7 @@ function Linha({ l, mes, onde }: { l: LancamentoLinha; mes: string; onde: string
             <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
               <span className="truncate text-xs text-muted-foreground sm:hidden">{dataBr(l.data)} ·</span>
               <span className="truncate text-xs text-muted-foreground md:hidden">{onde}</span>
+              {nomeCategoria && <span className="truncate text-xs text-muted-foreground lg:hidden">· {nomeCategoria}</span>}
               {l.parcela_total && (
                 <Etiqueta cor="ambar">
                   {l.parcela_numero}/{l.parcela_total}
@@ -245,6 +372,7 @@ function Linha({ l, mes, onde }: { l: LancamentoLinha; mes: string; onde: string
           </div>
         </div>
       </td>
+      {categoria && <td className="hidden max-w-0 py-2.5 pe-3 lg:table-cell">{categoria}</td>}
       <td className="hidden max-w-0 py-2.5 md:table-cell">
         <span className="block truncate text-muted-foreground" title={onde}>
           {onde}

@@ -1,0 +1,97 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import type { Categoria } from "./categorias.ts";
+import {
+  mediaRecente,
+  realizadoAVista,
+  SEM_DESPESA,
+  situacaoDoMes,
+  valorDoMes,
+  visaoDoAno,
+  type LancOrc,
+} from "./orcamento.ts";
+
+const cat = (id: string, nome: string, tipo: "despesa" | "receita", grupo_id: string | null = null): Categoria => ({
+  id, nome, tipo, grupo_id, cor: null, ordem: 0, ativa: true,
+});
+const categorias = [
+  cat("casa", "Casa", "despesa"),
+  cat("aluguel", "Aluguel", "despesa", "casa"),
+  cat("mercado", "Mercado", "despesa", "casa"),
+  cat("credito", "Crédito", "receita"),
+  cat("cdv", "CDV", "receita", "credito"),
+];
+const l = (mes: string, valor: number, categoria_id: string | null, extra: Partial<LancOrc> = {}): LancOrc => ({
+  valor_centavos: valor, mes_caixa: `${mes}-01`, tipo: "normal", categoria_id, compra_id: null, cartao_id: null, ...extra,
+});
+
+describe("orçamento", () => {
+  it("à vista por categoria: despesa positiva, estorno abate, sem categoria pelo sinal", () => {
+    const tipoDe = new Map(categorias.map((c) => [c.id, c.tipo]));
+    const r = realizadoAVista(
+      [
+        l("2027-01", -50000, "mercado"),
+        l("2027-01", 2000, "mercado", { tipo: "estorno" }),
+        l("2027-01", -3000, null),
+        l("2027-01", -99999, null, { tipo: "pagamento_fatura" }),
+        l("2027-01", -10000, "mercado", { compra_id: "c1", cartao_id: "k1" }),
+      ],
+      tipoDe,
+    );
+    assert.equal(r.get("2027-01")?.get("mercado"), 48000);
+    assert.equal(r.get("2027-01")?.get(SEM_DESPESA), 3000);
+  });
+
+  it("passado = realizado; atual e futuro = maior entre previsto e realizado", () => {
+    assert.equal(situacaoDoMes("2026-11", "2026-12"), "realizado");
+    assert.equal(situacaoDoMes("2026-12", "2026-12"), "atual");
+    assert.equal(situacaoDoMes("2027-01", "2026-12"), "previsto");
+    assert.equal(valorDoMes("realizado", 100, 500), 100);
+    assert.equal(valorDoMes("atual", 100, 500), 500);
+    assert.equal(valorDoMes("atual", 700, 500), 700);
+    assert.equal(valorDoMes("previsto", 0, undefined), 0);
+  });
+
+  it("média dos últimos meses fechados, só desde o primeiro mês com dados", () => {
+    const real = new Map([
+      ["2026-10", new Map([["mercado", 30000]])],
+      ["2026-11", new Map([["mercado", 50000]])],
+    ]);
+    assert.equal(mediaRecente(real, "mercado", "2026-12", "2026-10"), 40000);
+    assert.equal(mediaRecente(real, "mercado", "2026-12", null), 0);
+  });
+
+  it("visão do ano: categorias, parcelas por cartão à parte, saldo e acumulado", () => {
+    const v = visaoDoAno({
+      ano: 2027,
+      mesAtual: "2027-02",
+      categorias,
+      lancamentos: [
+        l("2027-01", 2545600, "cdv"),
+        l("2027-01", -420000, "aluguel"),
+        l("2027-01", -60000, "mercado"),
+        l("2027-02", -20000, "mercado"),
+        l("2027-01", -100000, null, { compra_id: "c1", cartao_id: "caixa" }),
+        l("2027-03", -100000, null, { compra_id: "c1", cartao_id: "caixa" }),
+      ],
+      orcamentos: [
+        { categoria_id: "cdv", mes: "2027-02-01", valor_centavos: 2545600 },
+        { categoria_id: "cdv", mes: "2027-03-01", valor_centavos: 2545600 },
+        { categoria_id: "aluguel", mes: "2027-01-01", valor_centavos: 999999 }, // passado: vale o realizado
+        { categoria_id: "aluguel", mes: "2027-03-01", valor_centavos: 420000 },
+        { categoria_id: "mercado", mes: "2027-02-01", valor_centavos: 50000 },
+      ],
+    });
+    assert.deepEqual(v.meses.slice(0, 3).map((m) => m.situacao), ["realizado", "atual", "previsto"]);
+
+    const casa = v.despesas.find((d) => d.id === "casa")!;
+    assert.deepEqual(casa.valores.slice(0, 3), [480000, 50000, 420000]);
+    assert.deepEqual(casa.subs.map((s) => s.nome), ["Aluguel", "Mercado"]);
+    assert.deepEqual(v.parcelas, [{ id: "caixa", valores: [100000, 0, 100000, 0, 0, 0, 0, 0, 0, 0, 0, 0] }]);
+
+    assert.deepEqual(v.totais.receitas.slice(0, 4), [2545600, 2545600, 2545600, 0]);
+    assert.deepEqual(v.totais.despesas.slice(0, 4), [580000, 50000, 520000, 0]);
+    assert.deepEqual(v.totais.saldo.slice(0, 3), [1965600, 2495600, 2025600]);
+    assert.equal(v.totais.acumulado[2], 1965600 + 2495600 + 2025600);
+  });
+});

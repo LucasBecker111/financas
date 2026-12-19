@@ -11,6 +11,8 @@ import { cn } from "@/lib/utils";
 import { COLUNAS_LANCAMENTO, type LancamentoLinha } from "@/lib/lancamentos";
 import { AvisoConfig } from "../../../aviso-config";
 import { Cabecalho, CartaoPainel, Campo, Etiqueta, Mensagens, botao, botaoPerigo, campo, tituloDoMes } from "@/components/comum";
+import { arvore, COLUNAS_CATEGORIA, nomeCompleto, type Categoria } from "@/lib/categorias";
+import { OpcoesCategoria } from "@/components/categorias";
 import { editarLancamento, excluirLancamento } from "../acoes";
 
 export default function Pagina(props: PageProps<"/lancamentos/[id]">) {
@@ -34,11 +36,14 @@ async function Conteudo({
   const l = data as LancamentoLinha;
 
   const ondeId = l.conta_id ?? l.cartao_id;
-  const { data: onde } = await supabase
-    .from(l.conta_id ? "contas" : "cartoes")
-    .select("nome")
-    .eq("id", ondeId)
-    .maybeSingle();
+  const [{ data: onde }, catR] = await Promise.all([
+    supabase.from(l.conta_id ? "contas" : "cartoes").select("nome").eq("id", ondeId).maybeSingle(),
+    supabase.from("categorias").select(COLUNAS_CATEGORIA),
+  ]);
+  const categorias = (catR.data ?? []) as Categoria[];
+  const grupos = arvore(categorias);
+  const porId = new Map(categorias.map((c) => [c.id, c]));
+  const categoria = l.categoria_id ? porId.get(l.categoria_id) : undefined;
 
   const mesVolta = ehMes(sp.mes) ? sp.mes : mesDe(l.cartao_id && l.vencimento_fatura ? l.vencimento_fatura : l.data);
   const parcelado = !!l.compra_id;
@@ -94,6 +99,7 @@ async function Conteudo({
             </div>
             <dl className="mt-5 divide-y divide-border border-t border-border text-sm">
               <Dado rotulo={l.conta_id ? "Conta" : "Cartão"}>{onde?.nome ?? "—"}</Dado>
+              <Dado rotulo="Categoria">{categoria ? nomeCompleto(categoria, porId) : "—"}</Dado>
               <Dado rotulo="Data da compra">{dataBr(l.data)}</Dado>
               {l.cartao_id && l.vencimento_fatura && (
                 <Dado rotulo="Fatura">
@@ -145,6 +151,17 @@ async function Conteudo({
                     </Campo>
                   </div>
                 )}
+                <div className="sm:col-span-2">
+                  <Campo rotulo="Categoria">
+                    <select name="categoria_id" defaultValue={l.categoria_id ?? ""} className={campo}>
+                      <OpcoesCategoria grupos={grupos} />
+                    </select>
+                  </Campo>
+                  <label className="mt-2 flex items-start gap-2 text-xs text-muted-foreground">
+                    <input type="checkbox" name="mesma_descricao" value="sim" className="mt-0.5 accent-primary" />
+                    Usar esta categoria também nos lançamentos sem categoria com a mesma descrição
+                  </label>
+                </div>
                 {parcelado && <Escopo />}
                 <div className="flex items-end justify-end sm:col-span-2">
                   <button className={botao}>Salvar alterações</button>

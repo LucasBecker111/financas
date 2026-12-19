@@ -1,0 +1,123 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import type { Categoria } from "./categorias.ts";
+import { cobertura, comprometidoNoMes, mesPadrao, restanteDoMes, visaoDoMes, type LancMes } from "./mes.ts";
+
+const cat = (id: string, tipo: "despesa" | "receita", grupo_id: string | null = null, fixa = false): Categoria => ({
+  id, nome: id, tipo, grupo_id, cor: null, ordem: 0, ativa: true, fixa,
+});
+
+const categorias = [
+  cat("casa", "despesa"),
+  cat("aluguel", "despesa", "casa", true),
+  cat("faxina", "despesa", "casa"),
+  cat("alimentacao", "despesa"),
+  cat("mercado", "despesa", "alimentacao"),
+  cat("ifood", "despesa", "alimentacao"),
+  cat("credito", "receita"),
+  cat("cdv", "receita", "credito"),
+];
+
+let n = 0;
+const l = (valor: number, categoria_id: string | null, extra: Partial<LancMes> = {}): LancMes => ({
+  id: `l${++n}`,
+  descricao: `item ${n}`,
+  valor_centavos: valor,
+  mes_caixa: "2027-01-01",
+  data: "2026-12-10",
+  tipo: "normal",
+  categoria_id,
+  cartao_id: "caixa",
+  conta_id: null,
+  ...extra,
+});
+
+const orcado = new Map([
+  ["cdv", 2500000],
+  ["aluguel", 420000],
+  ["faxina", 42000],
+  ["mercado", 150000],
+  ["ifood", 50000],
+]);
+
+describe("tela Mês", () => {
+  it("mês padrão: o seguinte; a partir do dia 25, o depois dele", () => {
+    assert.equal(mesPadrao("2026-12-19"), "2027-01");
+    assert.equal(mesPadrao("2026-12-24"), "2027-01");
+    assert.equal(mesPadrao("2026-12-25"), "2027-02");
+    assert.equal(mesPadrao("2027-01-31"), "2027-03");
+  });
+
+  it("ainda posso gastar = receitas − aporte − fixos − consumido − parcelas − sem categoria", () => {
+    const v = visaoDoMes({
+      mes: "2027-01",
+      categorias,
+      orcado,
+      meta: 500000,
+      lancamentos: [
+        l(-90000, "mercado"),
+        l(-60000, "ifood"), // passou do limite de 500
+        l(5000, "mercado", { tipo: "estorno" }),
+        l(-41000, null, { compra_id: "c1", parcela_numero: 3, parcela_total: 10, descricao: "Passagem" }),
+        l(-2500, null), // sem categoria
+        l(-999999, null, { tipo: "pagamento_fatura", cartao_id: null, conta_id: "itau" }), // fora
+        l(-80000, "mercado", { mes_caixa: "2027-02-01" }), // outro mês
+      ],
+    });
+    assert.equal(v.receitas, 2500000);
+    assert.equal(v.aporte, 500000);
+    assert.equal(v.fixos.comprometido, 420000);
+    assert.equal(v.parcelas.total, 41000);
+    assert.equal(v.semCategoria, 2500);
+
+    const alim = v.variaveis.find((g) => g.id === "alimentacao")!;
+    assert.deepEqual(
+      alim.subs.map((s) => [s.id, s.previsto, s.consumido, s.sobra]),
+      [["ifood", 50000, 60000, -10000], ["mercado", 150000, 85000, 65000]],
+    );
+    const esperado = 2500000 - 500000 - 420000 - (85000 + 60000) - 41000 - 2500;
+    assert.equal(v.disponivel, esperado);
+
+    // O destaque é a soma das sobras das variáveis mais o livre.
+    const sobras = v.variaveis.reduce((s, g) => s + g.sobra, 0);
+    assert.equal(v.livre + sobras, v.disponivel);
+    assert.equal(v.livre, 2500000 - 500000 - 420000 - (42000 + 150000 + 50000) - 41000 - 2500);
+  });
+
+  it("fixo: vale o maior entre previsto e consumido, e não sobra nada para gastar", () => {
+    const v = visaoDoMes({
+      mes: "2027-01",
+      categorias,
+      orcado,
+      meta: 0,
+      lancamentos: [l(-450000, "aluguel", { cartao_id: null, conta_id: "itau" })],
+    });
+    assert.equal(v.fixos.comprometido, 450000);
+    assert.equal(v.fixos.grupos[0].subs[0].sobra, 0);
+    // Casa aparece nos dois blocos: Aluguel (fixo) e Faxina (variável).
+    assert.deepEqual(v.variaveis.find((g) => g.id === "casa")!.subs.map((s) => s.id), ["faxina"]);
+  });
+
+  it("receita: previsto ou recebido, o maior; entrada sem categoria na conta conta como receita", () => {
+    const v = visaoDoMes({
+      mes: "2027-01",
+      categorias,
+      orcado,
+      meta: 0,
+      lancamentos: [
+        l(2600000, "cdv", { cartao_id: null, conta_id: "itau" }),
+        l(100000, null, { cartao_id: null, conta_id: "itau" }),
+      ],
+    });
+    assert.equal(v.receitas, 2700000);
+    assert.equal(v.receitasRecebidas, 2700000);
+    assert.deepEqual(restanteDoMes(v), { receitas: 0, fixos: 420000 });
+  });
+
+  it("comprometido no mês e cobertura", () => {
+    const v = visaoDoMes({ mes: "2027-01", categorias, orcado, meta: 0, lancamentos: [l(-10000, "mercado")] });
+    assert.equal(comprometidoNoMes(v), 420000 + 10000);
+    assert.deepEqual(cobertura(943680, 897880), { sobra: 45800, percentual: 105, coberto: true });
+    assert.equal(cobertura(100, 0).percentual, null);
+  });
+});

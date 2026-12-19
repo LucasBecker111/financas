@@ -5,7 +5,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowLeftRightIcon, CreditCardIcon, LayoutDashboardIcon, PlugIcon, PlusIcon, WalletIcon } from "lucide-react";
+import { ArrowLeftRightIcon, CalendarDaysIcon, CreditCardIcon, LineChartIcon, PiggyBankIcon, PlugIcon, PlusIcon, TagsIcon, WalletIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 type Item = { href: string; texto: string; Icone: typeof WalletIcon; novo?: string };
@@ -14,15 +14,18 @@ const SECOES: { titulo: string | null; itens: Item[] }[] = [
   {
     titulo: null,
     itens: [
-      { href: "/", texto: "Início", Icone: LayoutDashboardIcon },
+      { href: "/", texto: "Mês", Icone: CalendarDaysIcon },
       { href: "/lancamentos", texto: "Lançamentos", Icone: ArrowLeftRightIcon, novo: "/lancamentos#novo" },
       { href: "/faturas", texto: "Faturas", Icone: CreditCardIcon },
+      { href: "/orcamento", texto: "Orçamento", Icone: PiggyBankIcon },
+      { href: "/fluxo-de-caixa", texto: "Fluxo de caixa", Icone: LineChartIcon },
     ],
   },
   {
     titulo: "Configurar",
     itens: [
       { href: "/contas-e-cartoes", texto: "Contas e cartões", Icone: WalletIcon },
+      { href: "/categorias", texto: "Categorias", Icone: TagsIcon },
       { href: "/conexoes", texto: "Conexões", Icone: PlugIcon },
     ],
   },

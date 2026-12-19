@@ -57,6 +57,7 @@ export async function criarLancamento(f: FormData) {
     conta_id: onde.conta_id,
     cartao_id: onde.cartao_id,
     tipo: natureza === "estorno" ? "estorno" : "normal",
+    categoria_id: texto(f, "categoria_id") || null,
   };
 
   let linhas: Record<string, unknown>[];
@@ -131,8 +132,9 @@ export async function editarLancamento(id: string, f: FormData) {
 
   // Mantém o sinal: despesa continua negativa, receita/estorno positivos.
   const sinal = Number(linha.valor_centavos) < 0 ? -1 : 1;
+  const categoria_id = texto(f, "categoria_id") || null;
   const { error } = await filtrarEscopo(
-    supabase.from("lancamentos").update({ descricao, valor_centavos: sinal * valor, data }),
+    supabase.from("lancamentos").update({ descricao, valor_centavos: sinal * valor, data, categoria_id }),
     linha,
     escopo,
   );
@@ -154,8 +156,32 @@ export async function editarLancamento(id: string, f: FormData) {
     }
   }
 
+  // Mesma categoria nos outros lançamentos sem categoria com a mesma descrição.
+  let outros = 0;
+  if (categoria_id && texto(f, "mesma_descricao") === "sim") {
+    const r = await supabase
+      .from("lancamentos")
+      .update({ categoria_id })
+      .eq("descricao", descricao)
+      .is("categoria_id", null)
+      .select("id");
+    if (r.error) voltar(volta, { erro: `Salvei este, mas não os outros: ${r.error.message}` });
+    outros = r.data?.length ?? 0;
+  }
+
   revalidatePath("/", "layout");
-  voltar(volta, { ok: "Lançamento salvo." });
+  voltar(volta, { ok: outros ? `Lançamento salvo. A categoria também foi para outros ${outros}.` : "Lançamento salvo." });
+}
+
+/** Categoria escolhida na lista; numa compra parcelada vale para todas as parcelas. */
+export async function definirCategoria(id: string, categoriaId: string | null) {
+  const { supabase } = await exigirUsuario();
+  const linha = await carregar(supabase, id);
+  if (!linha) return;
+  const q = supabase.from("lancamentos").update({ categoria_id: categoriaId });
+  const { error } = await (linha.compra_id ? q.eq("compra_id", linha.compra_id) : q.eq("id", id));
+  if (error) throw new Error(`Não foi possível salvar a categoria: ${error.message}`);
+  revalidatePath("/", "layout");
 }
 
 export async function excluirLancamento(id: string, f: FormData) {

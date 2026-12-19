@@ -43,6 +43,10 @@ export type PluggyTransacao = {
   description: string;
   descriptionRaw?: string | null;
   amount: number;
+  /** Moeda da transação (ex.: ARS numa compra no exterior). */
+  currencyCode?: string | null;
+  /** Valor na moeda da conta (reais), quando a transação é em outra moeda. */
+  amountInAccountCurrency?: number | null;
   date: string;
   type: "DEBIT" | "CREDIT" | string;
   status?: "POSTED" | "PENDING" | string;

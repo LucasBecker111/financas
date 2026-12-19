@@ -10,6 +10,7 @@ import {
   nomeDaConta,
   normalizarDescricao,
   valorComSinal,
+  toleranciaPagamento,
 } from "./mapear.ts";
 import type { PluggyTransacao } from "./api.ts";
 
@@ -34,6 +35,10 @@ describe("datas e valores", () => {
     assert.equal(valorComSinal({ type: "DEBIT", amount: -12.34 }), -1234);
     assert.equal(valorComSinal({ type: "CREDIT", amount: -50 }), 5000);
     assert.equal(valorComSinal({ type: "CREDIT", amount: 0.1 + 0.2 }), 30);
+    // Compra em pesos: vale o valor em reais da fatura.
+    assert.equal(valorComSinal({ type: "DEBIT", amount: 20000, amountInAccountCurrency: 77.02 }), -7702);
+    assert.equal(valorComSinal({ type: "DEBIT", amount: 8.4, amountInAccountCurrency: -54.51 }), -5451);
+    assert.equal(valorComSinal({ type: "CREDIT", amount: 12, amountInAccountCurrency: null }), 1200);
   });
 });
 
@@ -222,6 +227,19 @@ describe("débito automático da fatura (operationType CARTAO)", () => {
     const l = debito({ date: "2026-09-11T00:00:00.000Z", amount: -49.9 });
     assert.equal(l?.tipo, "normal");
     assert.equal(l?.fatura_cartao_id, null);
+  });
+
+  it("poucos centavos a menos que a fatura (0,1%, até R$ 1,00) ainda é pagamento dela", () => {
+    const grande = { ...cartao, valores: [{ vencimento: "2026-04-10", centavos: 530328 }], vencimentos: ["2026-04-10"] };
+    const pagar = (amount: number) =>
+      mapearTransacaoConta(
+        tx({ description: "DEBITO AUT. FAT.CARTAO", operationType: "CARTAO", amount, date: "2026-04-10T00:00:00.000Z" }),
+        { ...ctx, cartoes: [grande] },
+      );
+    assert.equal(pagar(-5303.25)?.vencimento_fatura, "2026-04-10");
+    assert.equal(pagar(-5302.28)?.vencimento_fatura, "2026-04-10"); // R$ 1,00 a menos
+    assert.equal(pagar(-5302.27)?.tipo, "normal"); // passou do limite
+    assert.equal(toleranciaPagamento(5000), 5);
   });
 
   it("dois cartões de outros bancos com o mesmo valor: não chuta", () => {

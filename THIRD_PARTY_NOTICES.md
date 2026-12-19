@@ -21,6 +21,8 @@ traduzidas para Next.js e para os dados deste app:
 | `src/app/(app)/faturas/page.tsx`, `faturas/[cartao]/[vencimento]/page.tsx` | `frontend/src/pages/account-detail.tsx`, `frontend/src/pages/transactions.tsx` |
 | `src/app/(app)/contas-e-cartoes/page.tsx`, `conexoes/page.tsx` | `frontend/src/pages/accounts.tsx` |
 | `src/app/login/page.tsx` | `frontend/src/pages/login.tsx` |
+| `src/app/(app)/categorias/page.tsx` | `frontend/src/pages/categories.tsx` |
+| `src/app/(app)/orcamento/mes/page.tsx` | `frontend/src/pages/budgets.tsx` |
 
 Este app é de uso pessoal e privado. Pela AGPL-3.0, se ele um dia for distribuído ou oferecido
 pela rede a outras pessoas, o código-fonte completo do app deve ser disponibilizado a elas sob a

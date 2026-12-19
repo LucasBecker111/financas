@@ -1,22 +1,23 @@
-// Início: visão geral do mês. Formato adaptado do painel do Securo (AGPL-3.0):
-// pages/dashboard.tsx (visão geral, fluxo de saldo) e components/dashboard-widgets.tsx (cartões) —
-// ver THIRD_PARTY_NOTICES.md.
+// Mês: quanto ainda dá para gastar no mês das faturas que estou formando agora,
+// e o compilado por categoria. Regras e contas em src/lib/mes.ts (com testes).
 import { Suspense } from "react";
 import Link from "next/link";
-import { CreditCardIcon, LandmarkIcon } from "lucide-react";
+import { ChevronDownIcon, CreditCardIcon, LockIcon, TagIcon, WalletIcon } from "lucide-react";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { exigirUsuario } from "@/lib/supabase/acesso";
-import { dataBr, ehMes, hoje, mesDe, nomeDoMes, saudacao, somarMeses } from "@/lib/datas";
-import { resumo } from "@/lib/lancamentos";
-import { buscarTudo, carregarContas, fimDoMes, serieDeSaldo } from "@/lib/contas";
-import { COLUNAS_FATURA, comSituacao, type FaturaLinha } from "@/lib/faturas";
+import { ehMes, hoje, saudacao, somarMeses } from "@/lib/datas";
 import { formatarReais } from "@/lib/dinheiro";
+import { buscarTudo } from "@/lib/contas";
+import { COLUNAS_CATEGORIA, type Categoria } from "@/lib/categorias";
+import { orcadoPorMes, type Orc } from "@/lib/orcamento";
+import { mesPadrao, visaoDoMes, type BlocoGrupo, type LancMes, type LinhaCategoria } from "@/lib/mes";
+import { faturaDaCompra } from "@/lib/fatura";
+import { parcelasPrevistas, type ParcelaConhecida } from "@/lib/parcelas-previstas";
 import { AvisoConfig } from "../aviso-config";
-import { Cabecalho, CartaoPainel, LinkCartao, Mensagens, SeletorDeMes, Selo, tituloDoMes } from "@/components/comum";
+import { Cabecalho, Mensagens, SeletorDeMes, tituloDoMes } from "@/components/comum";
 import { cn } from "@/lib/utils";
-import { GraficoSaldo } from "./grafico-saldo";
 
-export default function Inicio(props: PageProps<"/">) {
+export default function Mes(props: PageProps<"/">) {
   return (
     <Suspense fallback={<p className="text-sm text-muted-foreground">Carregando…</p>}>
       <Painel searchParams={props.searchParams} />
@@ -24,259 +25,321 @@ export default function Inicio(props: PageProps<"/">) {
   );
 }
 
-const divisoria =
-  "relative min-w-0 before:absolute before:-start-2.5 before:top-1.5 before:bottom-1.5 before:hidden before:w-px before:bg-border before:content-[''] @xl:before:block";
+const COLUNAS =
+  "id, descricao, valor_centavos, mes_caixa, data, tipo, categoria_id, cartao_id, conta_id, compra_id, parcela_numero, parcela_total";
 
 async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
   const sp = await searchParams;
   if (!supabaseEnv()) return <AvisoConfig />;
   const { supabase } = await exigirUsuario();
-  const dataHoje = hoje();
-  const mesAtual = mesDe(dataHoje);
-  const mes = ehMes(sp.mes) ? sp.mes : mesAtual;
-  const anterior = somarMeses(mes, -1);
-  const inicio = `${mes}-01`;
-  const fim = fimDoMes(mes);
-  // Saldo: no fim do mês escolhido, ou hoje se o mês ainda não acabou.
-  const ate = fim < dataHoje ? fim : dataHoje;
+  const mes = ehMes(sp.mes) ? sp.mes : mesPadrao(hoje());
 
   const dados = await Promise.all([
-    carregarContas(supabase, ate),
-    buscarTudo<{ tipo: string; valor_centavos: number; mes_caixa: string }>((de, f) =>
+    buscarTudo<LancMes>((i, f) =>
+      supabase.from("lancamentos").select(COLUNAS).eq("mes_caixa", `${mes}-01`).order("id").range(i, f),
+    ),
+    supabase.from("categorias").select(COLUNAS_CATEGORIA),
+    supabase.from("orcamentos").select("categoria_id, mes, valor_centavos").eq("mes", `${mes}-01`),
+    supabase.from("metas").select("economia_centavos").eq("mes", `${mes}-01`).maybeSingle(),
+    supabase.from("cartoes").select("id, nome, dia_fechamento, dia_vencimento"),
+    buscarTudo<ParcelaConhecida>((i, f) =>
       supabase
         .from("lancamentos")
-        .select("tipo, valor_centavos, mes_caixa")
-        .in("mes_caixa", [`${mes}-01`, `${anterior}-01`])
+        .select("id, compra_id, cartao_id, descricao, data, parcela_numero, parcela_total, valor_centavos, vencimento_fatura, categoria_id")
+        .not("compra_id", "is", null)
+        .gte("vencimento_fatura", `${somarMeses(mes, -24)}-01`)
         .order("id")
-        .range(de, f),
+        .range(i, f),
     ),
-    supabase.from("faturas").select(COLUNAS_FATURA).order("vencimento"),
   ]).catch((e: Error) => e);
+
+  const cabecalho = (
+    <Cabecalho secao={saudacao()} titulo={tituloDoMes(mes)} acao={<SeletorDeMes mes={mes} href={(m) => `/?mes=${m}`} />} />
+  );
   if (dados instanceof Error) {
-    return <Mensagens erro={`Não consegui ler o banco: ${dados.message}. Já rodou os SQL de supabase/migrations?`} />;
+    return (
+      <>
+        {cabecalho}
+        <Mensagens erro={`Não consegui ler o banco: ${dados.message}`} />
+      </>
+    );
   }
-  const [{ contas, saldoInicialTotal, movimentos }, doisMeses, faturasR] = dados;
+  const [lancamentosDoMes, catR, orcR, metaR, cartoesR, parcelasConhecidas] = dados;
+  const cartoes = (cartoesR.data ?? []) as { id: string; nome: string; dia_fechamento: number; dia_vencimento: number }[];
 
-  const totalContas = contas.reduce((s, c) => s + c.saldo, 0);
-  const doMes = resumo(doisMeses.filter((l) => l.mes_caixa === `${mes}-01`));
-  const doAnterior = resumo(doisMeses.filter((l) => l.mes_caixa === `${anterior}-01`));
-  const poupanca = doMes.entradas > 0 ? doMes.resultado / doMes.entradas : null;
-  const serie = inicio <= ate ? serieDeSaldo(saldoInicialTotal, movimentos, inicio, ate) : [];
-  const variacao = serie.length ? serie[serie.length - 1].saldo - serie[0].saldo : 0;
+  // Parcelas futuras previstas (o banco só manda as já lançadas) que caem neste mês.
+  const dataHoje = hoje();
+  const previstas = cartoes.flatMap((c) => {
+    const regra = { diaFechamento: c.dia_fechamento, diaVencimento: c.dia_vencimento };
+    return parcelasPrevistas(
+      parcelasConhecidas.filter((l) => l.cartao_id === c.id),
+      new Map([[c.id, regra]]),
+      faturaDaCompra(dataHoje, regra).mesCaixa,
+    );
+  });
+  const lancamentos: LancMes[] = [
+    ...lancamentosDoMes,
+    ...previstas
+      .filter((p) => p.mes_caixa === `${mes}-01`)
+      .map((p) => ({
+        id: p.id,
+        descricao: `${p.descricao} (prevista)`,
+        valor_centavos: p.valor_centavos,
+        mes_caixa: p.mes_caixa,
+        data: p.data,
+        tipo: "normal",
+        categoria_id: p.categoria_id,
+        cartao_id: p.cartao_id,
+        conta_id: null,
+        compra_id: p.compra_id,
+        parcela_numero: p.numero,
+        parcela_total: p.total,
+      })),
+  ];
+  const falha = catR.error?.message ?? orcR.error?.message ?? metaR.error?.message;
 
-  const faturas = ((faturasR.data ?? []) as FaturaLinha[]).map((f) => comSituacao(f, dataHoje));
-  const cartoes = resumoDosCartoes(faturas);
-  const devido = cartoes.reduce((s, c) => s + c.devido, 0);
+  const categorias = (catR.data ?? []) as Categoria[];
+  const v = visaoDoMes({
+    mes,
+    categorias,
+    lancamentos,
+    orcado: orcadoPorMes((orcR.data ?? []) as Orc[]).get(mes) ?? new Map(),
+    meta: Number(metaR.data?.economia_centavos ?? 0),
+  });
+  const nomeCartao = new Map(cartoes.map((c) => [c.id, c.nome]));
+  const semPlano = v.receitas === 0 && v.aporte === 0 && v.fixos.previsto === 0 && v.variaveis.every((g) => g.previsto === 0);
+  const negativo = v.disponivel < 0;
+  const configurar = `/orcamento/mes?mes=${mes}`;
 
   return (
     <>
-      <Cabecalho
-        secao={saudacao()}
-        titulo={tituloDoMes(mes)}
-        acao={<SeletorDeMes mes={mes} href={(m) => `/?mes=${m}`} />}
-      />
+      {cabecalho}
       <div className="space-y-5">
         <Mensagens erro={sp.erro} ok={sp.ok} />
+        {falha && <Mensagens erro={`Falta atualizar o banco (rode a migração nova no SQL Editor do Supabase): ${falha}`} />}
 
-        {/* Visão geral: saldo disponível, contas e os números do mês */}
-        <div className="@container rounded-xl border border-border bg-card px-5 pt-5 pb-4 shadow-sm">
-          <div className="mb-4 border-b border-border pb-4">
-            <p className="mb-1 text-xs font-semibold text-muted-foreground">
-              Saldo disponível {ate === dataHoje ? "hoje" : `em ${dataBr(ate)}`}
-            </p>
-            <p className={cn("text-3xl leading-tight font-bold tabular-nums", totalContas < 0 ? "text-rose-500" : "text-foreground")}>
-              {formatarReais(totalContas)}
-            </p>
-            {contas.length > 0 ? (
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {[...contas]
-                  .sort((a, b) => b.saldo - a.saldo)
-                  .map((c) => (
-                    <Link
-                      key={c.id}
-                      href="/contas-e-cartoes"
-                      className="group inline-flex items-center gap-1 rounded-full border border-border bg-background py-0.5 ps-1 pe-2 text-[11px] transition-transform duration-150 ease-out hover:scale-105 hover:border-foreground/25"
-                    >
-                      <span className="grid size-4 place-items-center rounded-md bg-primary/10 text-primary">
-                        <LandmarkIcon className="size-2.5" />
-                      </span>
-                      <span className="text-muted-foreground transition-colors group-hover:text-foreground">{c.nome}</span>
-                      <span className={cn("font-semibold tabular-nums", c.saldo < 0 ? "text-rose-500" : "text-foreground")}>
-                        {formatarReais(c.saldo)}
-                      </span>
-                    </Link>
-                  ))}
-              </div>
-            ) : (
-              <p className="mt-2 text-sm text-muted-foreground">
-                Nenhuma conta ainda.{" "}
-                <Link href="/conexoes" className="text-primary hover:underline">
-                  Conectar banco
-                </Link>
-              </p>
-            )}
+        {/* Destaque */}
+        <section
+          className={cn(
+            "relative overflow-hidden rounded-2xl p-6 text-white shadow-lg sm:p-8",
+            negativo
+              ? "bg-gradient-to-br from-rose-600 via-rose-500 to-orange-500 shadow-rose-500/20"
+              : "bg-gradient-to-br from-indigo-600 via-indigo-500 to-violet-500 shadow-indigo-500/20",
+          )}
+        >
+          <div className="pointer-events-none absolute -end-16 -top-16 size-56 rounded-full bg-white/10 blur-2xl" />
+          <p className="text-sm font-medium text-white/80">Ainda posso gastar:</p>
+          <p className="mt-1 text-5xl font-bold tracking-tight tabular-nums sm:text-6xl">
+            {negativo ? "−" : ""}
+            {formatarReais(Math.abs(v.disponivel))}
+          </p>
+        </section>
+
+        {semPlano && (
+          <p className="rounded-xl border border-dashed border-border bg-card px-5 py-4 text-sm text-muted-foreground">
+            Ainda não há receitas, aporte nem orçamento para {tituloDoMes(mes).toLowerCase()}.{" "}
+            <Link href={configurar} className="font-medium text-primary hover:underline">
+              Configurar o mês
+            </Link>
+          </p>
+        )}
+
+        {/* Compilado por categoria */}
+        <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+          <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
+            <p className="font-semibold">Por categoria</p>
+            <Link href={configurar} className="text-xs font-medium text-primary hover:underline">
+              Ajustar orçamento
+            </Link>
           </div>
 
-          <div className="grid grid-cols-2 gap-x-5 gap-y-4 @xl:grid-cols-4">
-            <Indicador rotulo="Entradas">
-              <p className="text-xl font-bold text-emerald-600 tabular-nums dark:text-emerald-400">
-                +{formatarReais(doMes.entradas)}
-              </p>
-              <Antes centavos={doAnterior.entradas} />
-            </Indicador>
-            <Indicador rotulo="Saídas" className={divisoria}>
-              <p className="text-xl font-bold text-rose-500 tabular-nums">{formatarReais(doMes.saidas)}</p>
-              <Antes centavos={doAnterior.saidas} />
-            </Indicador>
-            <Indicador rotulo="Resultado do mês" className={divisoria}>
-              <p className={cn("text-xl font-bold tabular-nums", doMes.resultado < 0 ? "text-rose-500" : "text-foreground")}>
-                {doMes.resultado > 0 ? "+" : ""}
-                {formatarReais(doMes.resultado)}
-              </p>
-              <Antes centavos={doAnterior.resultado} />
-            </Indicador>
-            <Indicador rotulo="Taxa de poupança" className={divisoria}>
-              <p
-                className={cn(
-                  "text-xl font-bold tabular-nums",
-                  poupanca == null
-                    ? "text-muted-foreground"
-                    : poupanca > 0
-                      ? "text-emerald-600 dark:text-emerald-400"
-                      : poupanca < 0
-                        ? "text-rose-500"
-                        : "text-muted-foreground",
-                )}
-              >
-                {poupanca == null ? "—" : `${Math.round(poupanca * 100)}%`}
-              </p>
-              <p className="mt-0.5 text-[10px] text-muted-foreground">quanto das entradas sobrou</p>
-            </Indicador>
-          </div>
-        </div>
+          {v.variaveis.map((g) => (
+            <Grupo key={g.id} grupo={g} />
+          ))}
 
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-          {/* Fluxo de saldo */}
-          <div className="flex flex-col rounded-xl border border-border bg-card shadow-sm lg:col-span-8">
-            <div className="flex items-start justify-between px-5 pt-5 pb-3">
-              <div>
-                <p className="text-base font-bold text-foreground">Evolução do saldo</p>
-                <p className="mt-0.5 text-xs text-muted-foreground">Soma das contas, dia a dia, em {nomeDoMes(mes)}</p>
-              </div>
-              {serie.length > 1 && (
-                <div className="text-end">
-                  <p className="text-[10px] font-medium tracking-wide text-muted-foreground uppercase">Variação no mês</p>
-                  <span
-                    className={cn(
-                      "text-lg font-bold tabular-nums",
-                      variacao >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-500",
-                    )}
-                  >
-                    {variacao > 0 ? "+" : ""}
-                    {formatarReais(variacao)}
+          {v.fixos.grupos.length > 0 && (
+            <Bloco
+              icone={<LockIcon className="size-4" />}
+              titulo="Fixos"
+              direita={`${formatarReais(v.fixos.consumido)} de ${formatarReais(v.fixos.previsto)}`}
+              razao={v.fixos.previsto ? v.fixos.consumido / v.fixos.previsto : 0}
+              fixo
+              rodape={`reservado ${formatarReais(v.fixos.comprometido)}`}
+            >
+              {v.fixos.grupos.flatMap((g) => g.subs.map((s) => <Linha key={s.id} linha={s} cor={g.cor} fixo grupo={g.nome} />))}
+            </Bloco>
+          )}
+
+          {v.parcelas.itens.length > 0 && (
+            <Bloco
+              icone={<CreditCardIcon className="size-4" />}
+              titulo="Parcelas"
+              direita={formatarReais(v.parcelas.total)}
+              rodape={`${v.parcelas.itens.length} ${v.parcelas.itens.length === 1 ? "parcela" : "parcelas"} nas faturas`}
+            >
+              {v.parcelas.itens.map((p) => (
+                <li key={p.id} className="flex items-center gap-3 py-2 ps-14 pe-5 text-sm">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{p.descricao}</span>
+                    <span className="block text-xs text-muted-foreground">
+                      {p.numero && p.total ? `${p.numero}/${p.total}` : "parcela"}
+                      {p.cartao_id && nomeCartao.get(p.cartao_id) ? ` · ${nomeCartao.get(p.cartao_id)}` : ""}
+                    </span>
                   </span>
-                </div>
-              )}
-            </div>
-            <div className="flex-1 px-1 pb-4">
-              {serie.length ? (
-                <GraficoSaldo pontos={serie} />
-              ) : (
-                <p className="py-12 text-center text-sm text-muted-foreground">Este mês ainda não começou.</p>
-              )}
-            </div>
-          </div>
+                  <span className="font-medium tabular-nums">{formatarReais(p.valor)}</span>
+                </li>
+              ))}
+            </Bloco>
+          )}
 
-          {/* Cartões de crédito */}
-          <CartaoPainel
-            titulo="Cartões de crédito"
-            acao={<LinkCartao href="/faturas" texto="Ver faturas" />}
-            className="lg:col-span-4"
-          >
-            {cartoes.length === 0 ? (
-              <p className="flex flex-1 items-center justify-center py-6 text-center text-sm text-muted-foreground">
-                Nenhum cartão com fatura.
-              </p>
-            ) : (
-              <div className="flex flex-1 flex-col justify-between gap-4">
-                <div>
-                  <p className="text-xs text-muted-foreground">Total a pagar</p>
-                  <p className="text-2xl font-bold tabular-nums">{formatarReais(devido)}</p>
-                  <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-                    Depois de pagar, sobram {formatarReais(totalContas - devido)} nas contas
-                  </p>
-                </div>
-                <ul className="space-y-3">
-                  {cartoes.map((c) => (
-                    <li key={c.id}>
-                      <Link href={c.href} className="group flex items-center gap-2.5">
-                        <span className="grid size-5 shrink-0 place-items-center rounded-md bg-primary/10 text-primary">
-                          <CreditCardIcon className="size-3" />
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-sm group-hover:underline" title={c.nome}>
-                          {c.nome}
-                        </span>
-                        <span className="text-sm font-semibold tabular-nums">{formatarReais(c.devido)}</span>
-                      </Link>
-                      <div className="mt-1 flex items-center gap-2 ps-7.5 text-xs text-muted-foreground">
-                        {c.situacao && <Selo situacao={c.situacao} />}
-                        {c.vencimento && <span className="tabular-nums">vence {dataBr(c.vencimento)}</span>}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </CartaoPainel>
-        </div>
+          {v.semCategoria !== 0 && (
+            <div className="flex items-center gap-3 border-t border-border px-5 py-3.5">
+              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-amber-500/10 text-amber-600">
+                <TagIcon className="size-4" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold">Sem categoria</span>
+                <Link href={`/lancamentos?mes=${mes}&categoria=sem`} className="text-xs text-primary hover:underline">
+                  Categorizar em Lançamentos
+                </Link>
+              </span>
+              <span className="text-sm font-semibold tabular-nums">{formatarReais(v.semCategoria)}</span>
+            </div>
+          )}
+
+          <div className="flex items-center gap-3 border-t border-border bg-muted/30 px-5 py-3.5">
+            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+              <WalletIcon className="size-4" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold">Livre (sem orçamento)</span>
+              <span className="block text-xs text-muted-foreground">O que sobra fora dos limites das categorias</span>
+            </span>
+            <span className={cn("text-sm font-bold tabular-nums", v.livre < 0 && "text-rose-500")}>{formatarReais(v.livre)}</span>
+          </div>
+        </section>
       </div>
     </>
   );
 }
 
-function Indicador({ rotulo, className, children }: { rotulo: string; className?: string; children: React.ReactNode }) {
+/** Verde até 80%, amarelo até 100%, vermelho acima. Fixo: cor do tema. */
+function corDaBarra(razao: number, fixo?: boolean) {
+  if (fixo) return "bg-primary";
+  return razao > 1 ? "bg-rose-500" : razao >= 0.8 ? "bg-amber-400" : "bg-emerald-500";
+}
+
+function Barra({ razao, fixo, fina }: { razao: number; fixo?: boolean; fina?: boolean }) {
   return (
-    <div className={cn("min-w-0", className)}>
-      <p className="mb-1 flex min-h-4 items-center text-xs font-medium text-muted-foreground">{rotulo}</p>
-      {children}
-    </div>
+    <span className={cn("block overflow-hidden rounded-full bg-muted", fina ? "h-1" : "h-1.5")}>
+      <span
+        className={cn("block h-full rounded-full", corDaBarra(razao, fixo))}
+        style={{ width: `${Math.min(100, Math.max(0, razao) * 100)}%` }}
+      />
+    </span>
   );
 }
 
-/** O valor do mês anterior, por extenso (uma % sobre quase zero não diz nada). */
-function Antes({ centavos }: { centavos: number }) {
-  return <p className="mt-1 text-xs text-muted-foreground tabular-nums">mês anterior: {formatarReais(centavos)}</p>;
+function Sobra({ linha }: { linha: LinhaCategoria }) {
+  if (linha.sobra < 0) return <span className="text-rose-500">passou {formatarReais(-linha.sobra)}</span>;
+  return <span>sobra {formatarReais(linha.sobra)}</span>;
 }
 
-const PRIORIDADE = { atrasada: 0, fechada: 1, parcial: 2, aberta: 3, paga: 4 } as const;
+function Grupo({ grupo: g }: { grupo: BlocoGrupo }) {
+  const razao = g.previsto ? g.consumido / g.previsto : g.consumido > 0 ? 2 : 0;
+  return (
+    <details className="group border-t border-border first-of-type:border-t-0">
+      <summary className="flex cursor-pointer list-none items-center gap-3 px-5 py-3.5 transition-colors hover:bg-muted/50 [&::-webkit-details-marker]:hidden">
+        <span className="grid size-9 shrink-0 place-items-center rounded-lg text-white" style={{ backgroundColor: g.cor ?? "#64748b" }}>
+          <TagIcon className="size-4" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline justify-between gap-3">
+            <span className="truncate text-sm font-semibold">{g.nome}</span>
+            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+              <strong className="text-sm text-foreground">{formatarReais(g.consumido)}</strong> de {formatarReais(g.previsto)}
+            </span>
+          </span>
+          <span className="mt-1.5 block">
+            <Barra razao={razao} />
+          </span>
+          <span className="mt-1 block text-end text-[11px] text-muted-foreground tabular-nums">
+            <Sobra linha={g} />
+          </span>
+        </span>
+        <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
+      </summary>
+      <ul className="border-t border-border/60 bg-muted/20 pb-1">
+        {g.subs.map((s) => (
+          <Linha key={s.id} linha={s} cor={g.cor} />
+        ))}
+      </ul>
+    </details>
+  );
+}
 
-/**
- * Por cartão: quanto falta pagar (faturas fechadas, atrasadas ou pagas em parte, mais a aberta)
- * e a fatura que pede atenção primeiro.
- */
-function resumoDosCartoes(faturas: ReturnType<typeof comSituacao>[]) {
-  const porCartao = new Map<
-    string,
-    { id: string; nome: string; devido: number; situacao: string | null; vencimento: string | null; href: string; prioridade: number }
-  >();
-  for (const f of faturas) {
-    if (f.situacao === "paga") continue;
-    const falta = f.situacao === "aberta" ? Math.max(0, -f.total_centavos) : f.faltaCentavos;
-    const c = porCartao.get(f.cartao_id) ?? {
-      id: f.cartao_id,
-      nome: f.cartao_nome,
-      devido: 0,
-      situacao: null,
-      vencimento: null,
-      href: "/faturas",
-      prioridade: 99,
-    };
-    c.devido += falta;
-    const p = PRIORIDADE[f.situacao];
-    if (p < c.prioridade || (p === c.prioridade && c.vencimento && f.vencimento < c.vencimento)) {
-      Object.assign(c, { prioridade: p, situacao: f.situacao, vencimento: f.vencimento, href: `/faturas/${f.cartao_id}/${f.vencimento}` });
-    }
-    porCartao.set(f.cartao_id, c);
-  }
-  return [...porCartao.values()].sort((a, b) => b.devido - a.devido);
+function Linha({ linha: s, cor, fixo, grupo }: { linha: LinhaCategoria; cor: string | null; fixo?: boolean; grupo?: string }) {
+  const razao = s.previsto ? s.consumido / s.previsto : s.consumido > 0 ? 2 : 0;
+  return (
+    <li className="py-2 ps-14 pe-5">
+      <span className="flex items-baseline justify-between gap-3 text-sm">
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: cor ?? "#64748b" }} />
+          <span className="truncate">{s.nome}</span>
+          {grupo && <span className="hidden truncate text-xs text-muted-foreground sm:inline">{grupo}</span>}
+        </span>
+        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+          <strong className="text-foreground">{formatarReais(s.consumido)}</strong> de {formatarReais(s.previsto)}
+        </span>
+      </span>
+      <span className="mt-1.5 block">
+        <Barra razao={razao} fixo={fixo} fina />
+      </span>
+      {!fixo && (
+        <span className="mt-0.5 block text-end text-[11px] text-muted-foreground tabular-nums">
+          <Sobra linha={s} />
+        </span>
+      )}
+    </li>
+  );
+}
+
+function Bloco({
+  icone,
+  titulo,
+  direita,
+  razao,
+  fixo,
+  rodape,
+  children,
+}: {
+  icone: React.ReactNode;
+  titulo: string;
+  direita: string;
+  razao?: number;
+  fixo?: boolean;
+  rodape?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <details className="group border-t border-border">
+      <summary className="flex cursor-pointer list-none items-center gap-3 px-5 py-3.5 transition-colors hover:bg-muted/50 [&::-webkit-details-marker]:hidden">
+        <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">{icone}</span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline justify-between gap-3">
+            <span className="text-sm font-semibold">{titulo}</span>
+            <span className="shrink-0 text-sm font-semibold tabular-nums">{direita}</span>
+          </span>
+          {razao != null && (
+            <span className="mt-1.5 block">
+              <Barra razao={razao} fixo={fixo} />
+            </span>
+          )}
+          {rodape && <span className="mt-1 block text-end text-[11px] text-muted-foreground">{rodape}</span>}
+        </span>
+        <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
+      </summary>
+      <ul className="border-t border-border/60 bg-muted/20 pb-1">{children}</ul>
+    </details>
+  );
 }
