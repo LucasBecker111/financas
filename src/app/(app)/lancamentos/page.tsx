@@ -85,6 +85,10 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
   const nome = new Map([...contas, ...cartoes].map((c) => [c.id, c.nome]));
 
   const { entradas, saidas } = resumo(lancamentos);
+  // Soma do filtro: o que entra no resultado (sem transferências e pagamentos de fatura).
+  const somaFiltro = lancamentos.filter(contaNoResultado).reduce((s, l) => s + Number(l.valor_centavos), 0);
+  const nomeFiltro =
+    filtro === "sem" ? "Sem categoria" : filtro && porId.get(filtro) ? nomeCompleto(porId.get(filtro)!, porId) : null;
   const resultado = entradas + saidas;
   const dataPadrao = mesDe(dataHoje) === mes ? dataHoje : `${mes}-01`;
 
@@ -226,7 +230,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
         )}
 
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
-          <div className="flex items-center justify-between border-b border-border px-5 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-4">
             <div className="flex min-w-0 items-center gap-3">
               <p className="text-sm font-semibold">Lançamentos do mês</p>
               <span className="text-xs text-muted-foreground tabular-nums">
@@ -234,7 +238,21 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
               </span>
             </div>
             {categorias.length > 0 && (
-              <FiltroCategoria key={filtro} mes={mes} atual={filtro} grupos={grupos} semCategoria={semCategoria} />
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {nomeFiltro && (
+                  <span
+                    className="rounded-md bg-muted px-2.5 py-1 text-xs tabular-nums"
+                    title={`Soma de ${nomeFiltro} em ${tituloDoMes(mes)} (sem transferências e pagamentos de fatura)`}
+                  >
+                    <span className="text-muted-foreground">Total:</span>{" "}
+                    <span className={cn("font-bold", somaFiltro > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-foreground")}>
+                      {somaFiltro > 0 ? "+" : ""}
+                      {formatarReais(somaFiltro)}
+                    </span>
+                  </span>
+                )}
+                <FiltroCategoria key={filtro} mes={mes} atual={filtro} grupos={grupos} semCategoria={semCategoria} />
+              </div>
             )}
           </div>
           {lancamentos.length ? (
@@ -244,9 +262,9 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
                   <th className="hidden w-28 py-3 ps-5 text-start font-medium sm:table-cell">Data</th>
                   <th className="py-3 ps-5 text-start font-medium sm:ps-2">Descrição</th>
                   {categorias.length > 0 && (
-                    <th className="hidden w-48 py-3 pe-3 text-start font-medium lg:table-cell">Categoria</th>
+                    <th className="hidden w-48 py-3 pe-3 text-start font-medium md:table-cell">Categoria</th>
                   )}
-                  <th className="hidden w-56 py-3 text-start font-medium md:table-cell">Onde</th>
+                  <th className="hidden w-56 py-3 text-start font-medium lg:table-cell">Onde</th>
                   <th className="w-32 py-3 pe-5 text-end font-medium sm:w-36">Valor</th>
                 </tr>
               </thead>
@@ -349,8 +367,8 @@ function Linha({
             </Link>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
               <span className="truncate text-xs text-muted-foreground sm:hidden">{dataBr(l.data)} ·</span>
-              <span className="truncate text-xs text-muted-foreground md:hidden">{onde}</span>
-              {nomeCategoria && <span className="truncate text-xs text-muted-foreground lg:hidden">· {nomeCategoria}</span>}
+              <span className="truncate text-xs text-muted-foreground lg:hidden">{onde}</span>
+              {!categoria && nomeCategoria && <span className="truncate text-xs text-muted-foreground">· {nomeCategoria}</span>}
               {l.parcela_total && (
                 <Etiqueta cor="ambar">
                   {l.parcela_numero}/{l.parcela_total}
@@ -360,6 +378,7 @@ function Linha({
               {l.tipo === "transferencia" && <Etiqueta>transferência</Etiqueta>}
               {l.tipo === "pagamento_fatura" && <Etiqueta cor="primaria">pagamento de fatura</Etiqueta>}
               {l.fatura_manual && <Etiqueta cor="violeta">fatura movida</Etiqueta>}
+              {categoria && <span className="w-full max-w-56 md:hidden">{categoria}</span>}
               {l.pendente && (
                 <span
                   className="inline-flex items-center justify-center rounded-full border border-amber-200 bg-amber-50 p-0.5 dark:border-amber-500/30 dark:bg-amber-500/10"
@@ -372,8 +391,8 @@ function Linha({
           </div>
         </div>
       </td>
-      {categoria && <td className="hidden max-w-0 py-2.5 pe-3 lg:table-cell">{categoria}</td>}
-      <td className="hidden max-w-0 py-2.5 md:table-cell">
+      {categoria && <td className="hidden max-w-0 py-2.5 pe-3 md:table-cell">{categoria}</td>}
+      <td className="hidden max-w-0 py-2.5 lg:table-cell">
         <span className="block truncate text-muted-foreground" title={onde}>
           {onde}
         </span>
