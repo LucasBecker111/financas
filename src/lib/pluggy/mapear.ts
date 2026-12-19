@@ -257,6 +257,18 @@ export type CartaoParaPagamento = {
  * Lançamento da conta corrente. Pagamento de fatura vira `pagamento_fatura` (ligado ao cartão
  * e à fatura) quando dá para saber qual; senão `transferencia`. Os dois ficam fora das despesas.
  */
+/**
+ * Transferência entre contas do mesmo dono (ex.: Pix do Santander para o Itaú): o Pluggy marca
+ * "Same person transfer", ou quem paga e quem recebe têm o mesmo CPF/CNPJ.
+ */
+export function ehTransferenciaPropria(t: Pick<PluggyTransacao, "category" | "paymentData">): boolean {
+  if (/same person transfer/i.test(t.category ?? "")) return true;
+  const doc = (p?: { documentNumber?: { value?: string | null } | null } | null) =>
+    p?.documentNumber?.value?.replace(/\D/g, "") || null;
+  const pagador = doc(t.paymentData?.payer);
+  return pagador !== null && pagador === doc(t.paymentData?.receiver);
+}
+
 export function mapearTransacaoConta(
   t: PluggyTransacao,
   ctx: { contaId: string; conexaoId: string; cartoes: CartaoParaPagamento[] },
@@ -280,6 +292,9 @@ export function mapearTransacaoConta(
     parcela_total: null,
     compra_id: null,
   };
+
+  // Entre contas do próprio dono: não é receita nem despesa.
+  if (ehTransferenciaPropria(t)) return { ...base, tipo: "transferencia" };
 
   const operacao = (t.operationType ?? "").toUpperCase();
   const ehPagamento =

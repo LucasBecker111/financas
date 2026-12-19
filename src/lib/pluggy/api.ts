@@ -51,6 +51,13 @@ export type PluggyTransacao = {
   type: "DEBIT" | "CREDIT" | string;
   status?: "POSTED" | "PENDING" | string;
   operationType?: string | null;
+  /** Categoria do Pluggy (ex.: "Same person transfer"). */
+  category?: string | null;
+  /** Quem pagou e quem recebeu (Pix, TED, boleto). */
+  paymentData?: {
+    payer?: { documentNumber?: { value?: string | null } | null } | null;
+    receiver?: { documentNumber?: { value?: string | null } | null } | null;
+  } | null;
   creditCardMetadata?: {
     /** Final do cartão que fez a compra (titular, adicional ou virtual). */
     cardNumber?: string | null;

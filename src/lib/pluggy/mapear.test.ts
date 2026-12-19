@@ -12,6 +12,7 @@ import {
   valorComSinal,
   cartaoDaTransacao,
   ajusteDaPrevisao,
+  ehTransferenciaPropria,
   toleranciaPagamento,
 } from "./mapear.ts";
 import type { PluggyFatura, PluggyTransacao } from "./api.ts";
@@ -299,5 +300,25 @@ describe("extrato do cartão da Caixa", () => {
     assert.equal(ajusteDaPrevisao([], [fatura]), 0);
     const aberta = mapearTransacaoCartao(tx({ creditCardMetadata: { billForecastDate: "2026-12" } }), { ...ctx, ajustePrevisao: 1 })!;
     assert.equal(aberta.vencimento_fatura, "2027-01-01");
+  });
+});
+
+describe("transferência entre contas do mesmo dono", () => {
+  const ctx = { contaId: "conta", conexaoId: "x", cartoes: [] };
+  const mesmoDoc = { payer: { documentNumber: { value: "111.222.333-44" } }, receiver: { documentNumber: { value: "11122233344" } } };
+  it("categoria do Pluggy ou mesmo CPF dos dois lados vira transferência (fora de receitas/despesas)", () => {
+    const saiu = mapearTransacaoConta(
+      tx({ description: "PIX ENVIADO Lucas", operationType: "PIX", amount: -1000, category: "Same person transfer" }),
+      ctx,
+    );
+    assert.equal(saiu?.tipo, "transferencia");
+    assert.equal(saiu?.valor_centavos, -100000);
+    const entrou = mapearTransacaoConta(tx({ type: "CREDIT", amount: 1000, operationType: "PIX", paymentData: mesmoDoc }), ctx);
+    assert.equal(entrou?.tipo, "transferencia");
+  });
+  it("Pix para outra pessoa continua normal", () => {
+    const outro = { payer: { documentNumber: { value: "11122233344" } }, receiver: { documentNumber: { value: "99988877766" } } };
+    assert.equal(ehTransferenciaPropria({ category: "Transfer - PIX", paymentData: outro }), false);
+    assert.equal(ehTransferenciaPropria({ category: null, paymentData: null }), false);
   });
 });
