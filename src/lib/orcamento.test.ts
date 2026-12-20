@@ -102,4 +102,23 @@ describe("orçamento", () => {
     assert.deepEqual(v.totais.saldo.slice(0, 3), [1935600, 2495600, 2025600]);
     assert.equal(v.totais.acumulado[2], 1935600 + 2495600 + 2025600);
   });
+  it("meses em andamento: do mês atual até o da tela Mês; variável guarda realizado e previsto", () => {
+    const v = visaoDoAno({
+      ano: 2027,
+      mesAtual: "2026-12",
+      mesAte: "2027-01",
+      categorias: [...categorias.slice(0, 1), { ...categorias[1], fixa: true }, ...categorias.slice(2)],
+      lancamentos: [l("2027-01", -40000, "mercado"), l("2027-01", -100000, "aluguel")],
+      orcamentos: [
+        { categoria_id: "mercado", mes: "2027-01-01", valor_centavos: 150000 },
+        { categoria_id: "aluguel", mes: "2027-01-01", valor_centavos: 420000 },
+      ],
+    });
+    assert.deepEqual(v.meses.slice(0, 2).map((m) => m.situacao), ["atual", "previsto"]);
+    const casa = v.despesas.find((d) => d.id === "casa")!;
+    const mercado = casa.subs.find((s) => s.id === "mercado")!;
+    assert.equal(mercado.valores[0], 150000); // a conta continua: o maior entre previsto e realizado
+    assert.deepEqual(mercado.andamento?.slice(0, 2), [{ real: 40000, previsto: 150000 }, null]);
+    assert.equal(casa.subs.find((s) => s.id === "aluguel")!.andamento, undefined); // fixo: só o valor
+  });
 });

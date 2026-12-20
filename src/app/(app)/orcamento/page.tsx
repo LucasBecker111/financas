@@ -13,6 +13,7 @@ import { AvisoConfig } from "../../aviso-config";
 import { Cabecalho, Mensagens } from "@/components/comum";
 import { cn } from "@/lib/utils";
 import { Abas } from "./abas";
+import { mesPadrao } from "@/lib/mes";
 
 export default function Pagina(props: PageProps<"/orcamento">) {
   return (
@@ -70,7 +71,8 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
       </>
     );
   }
-  const v = visaoDoAno({ ano, mesAtual, ...carregado });
+  // Em andamento: do mês atual até o da tela Mês (a fatura dele já está correndo).
+  const v = visaoDoAno({ ano, mesAtual, mesAte: mesPadrao(hoje()), ...carregado });
   const somaAno = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
   const receitasAno = somaAno(v.totais.receitas);
   const despesasAno = somaAno(v.totais.despesas);
@@ -132,7 +134,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
                       <Link href={`/orcamento/mes?mes=${mes}`} className="block hover:text-primary" title="Configurar este mês">
                         <span className="block capitalize">{nomeDoMes(mes).slice(0, 3)}</span>
                         <span className="block text-[9px] font-semibold tracking-wide text-muted-foreground uppercase">
-                          {situacao === "realizado" ? "real" : situacao === "atual" ? "atual" : "previsto"}
+                          {situacao === "realizado" ? "real" : situacao === "atual" ? "andamento" : "previsto"}
                         </span>
                       </Link>
                     </th>
@@ -175,7 +177,8 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
           Regime de caixa: compras no cartão contam no mês do vencimento da fatura. Categorias mostram o gasto à vista;
           parcelas de compras já feitas (inclusive as previstas, que o banco ainda não lançou) ficam no bloco Parcelas
           no cartão, pela categoria da compra. Nos meses à frente vale o previsto, ou o
-          realizado quando já passou dele. Pagamentos de fatura, transferências e aportes ficam de fora.
+          realizado quando já passou dele. Nos meses em andamento, as despesas variáveis mostram gasto/previsto (a conta
+          usa o maior). Pagamentos de fatura, transferências e aportes ficam de fora.
         </p>
       </div>
     </>
@@ -232,7 +235,7 @@ function Linhas({ linha, meses }: { linha: LinhaAno; meses: Meses }) {
     <>
       <Linha nome={linha.nome} cor={linha.cor} valores={linha.valores} meses={meses} forte />
       {subs.map((s) => (
-        <Linha key={s.id} nome={s.nome} valores={s.valores} meses={meses} recuo />
+        <Linha key={s.id} nome={s.nome} valores={s.valores} andamento={s.andamento} meses={meses} recuo />
       ))}
     </>
   );
@@ -242,6 +245,7 @@ function Linha({
   nome,
   cor,
   valores,
+  andamento,
   meses,
   forte,
   recuo,
@@ -249,6 +253,7 @@ function Linha({
   nome: string;
   cor?: string | null;
   valores: number[];
+  andamento?: LinhaAno["andamento"];
   meses: Meses;
   forte?: boolean;
   recuo?: boolean;
@@ -271,13 +276,31 @@ function Linha({
             meses[i].situacao === "previsto" && "italic",
           )}
         >
-          {curto(x)}
+          <ValorDaCelula valor={x} andamento={andamento?.[i] ?? null} />
         </td>
       ))}
       <td className={cn("border-b border-border/60 px-4 py-1.5 text-end", forte ? "font-semibold" : "text-muted-foreground")}>
         {curto(valores.reduce((s, x) => s + x, 0))}
       </td>
     </tr>
+  );
+}
+
+/** Variável em mês em andamento: "gasto / previsto"; passou do previsto, só o gasto em vermelho. */
+function ValorDaCelula({ valor, andamento: a }: { valor: number; andamento: { real: number; previsto: number } | null }) {
+  if (!a || a.previsto <= 0) return <>{curto(valor)}</>;
+  if (a.real > a.previsto) {
+    return (
+      <span className="text-rose-500" title={`Gasto ${formatarReais(a.real)}, acima do previsto de ${formatarReais(a.previsto)}`}>
+        {curto(a.real)}
+      </span>
+    );
+  }
+  return (
+    <span title={`Já gasto ${formatarReais(a.real)} de ${formatarReais(a.previsto)} previstos (conta o previsto)`}>
+      <span className="text-foreground">{a.real ? curto(a.real) : "0"}</span>
+      <span className="text-[10px] text-muted-foreground">/{curto(a.previsto)}</span>
+    </span>
   );
 }
 

@@ -134,8 +134,12 @@ export function mediaRecente(
 
 export type Situacao = "realizado" | "atual" | "previsto";
 
-export function situacaoDoMes(mes: string, mesAtual: string): Situacao {
-  return mes < mesAtual ? "realizado" : mes === mesAtual ? "atual" : "previsto";
+/**
+ * "atual" = em andamento: do mês do calendário (`mesAtual`) até `mesAte` (o mês da tela Mês,
+ * cuja fatura já está correndo). Antes: realizado; depois: previsto.
+ */
+export function situacaoDoMes(mes: string, mesAtual: string, mesAte: string = mesAtual): Situacao {
+  return mes < mesAtual ? "realizado" : mes <= mesAte ? "atual" : "previsto";
 }
 
 /** Valor do mês numa categoria: realizado no passado; depois, o maior entre previsto e realizado. */
@@ -150,6 +154,8 @@ export type LinhaAno = {
   cor: string | null;
   valores: number[]; // 12 meses
   subs: LinhaAno[];
+  /** Despesa variável em mês em andamento: quanto já foi gasto e quanto está previsto (o valor é o maior). */
+  andamento?: ({ real: number; previsto: number } | null)[];
 };
 
 export type VisaoDoAno = {
@@ -167,11 +173,13 @@ const zeros = () => Array<number>(12).fill(0);
 export function visaoDoAno(p: {
   ano: number;
   mesAtual: string; // YYYY-MM
+  /** Último mês em andamento (o da tela Mês); padrão: o próprio mesAtual. */
+  mesAte?: string;
   categorias: Categoria[];
   lancamentos: LancOrc[];
   orcamentos: Orc[];
 }): VisaoDoAno {
-  const meses = mesesDoAno(p.ano).map((mes) => ({ mes, situacao: situacaoDoMes(mes, p.mesAtual) }));
+  const meses = mesesDoAno(p.ano).map((mes) => ({ mes, situacao: situacaoDoMes(mes, p.mesAtual, p.mesAte) }));
   const tipoDe = new Map(p.categorias.map((c) => [c.id, c.tipo]));
   const real = realizadoAVista(p.lancamentos, tipoDe);
   const orc = orcadoPorMes(p.orcamentos);
@@ -179,10 +187,23 @@ export function visaoDoAno(p: {
   const valores = (chave: string) =>
     meses.map(({ mes, situacao }) => valorDoMes(situacao, real.get(mes)?.get(chave) ?? 0, orc.get(mes)?.get(chave)));
 
+  // Variável em mês em andamento: o que já foi gasto e o previsto, para a tela mostrar os dois.
+  const andamento = (chave: string) =>
+    meses.map(({ mes, situacao }) =>
+      situacao === "atual" ? { real: real.get(mes)?.get(chave) ?? 0, previsto: orc.get(mes)?.get(chave) ?? 0 } : null,
+    );
+
   const linhas = (tipo: TipoCategoria): LinhaAno[] => {
     const grupos = arvore(p.categorias.filter((c) => c.tipo === tipo));
     const resultado: LinhaAno[] = grupos.map((g) => {
-      const subs = g.subcategorias.map((s) => ({ id: s.id, nome: s.nome, cor: g.cor, valores: valores(s.id), subs: [] }));
+      const subs = g.subcategorias.map((s) => ({
+        id: s.id,
+        nome: s.nome,
+        cor: g.cor,
+        valores: valores(s.id),
+        subs: [],
+        ...(tipo === "despesa" && !s.fixa ? { andamento: andamento(s.id) } : {}),
+      }));
       const proprio = valores(g.id); // lançado direto no grupo
       return { id: g.id, nome: g.nome, cor: g.cor, valores: subs.reduce((t, s) => soma(t, s.valores), proprio), subs };
     });
