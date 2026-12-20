@@ -6,6 +6,7 @@ import { buscarTudo } from "../contas";
 import {
   buscarContas,
   buscarFaturas,
+  buscarInvestimentos,
   buscarItem,
   buscarTransacoes,
   ErroPluggy,
@@ -186,6 +187,16 @@ export async function sincronizarConexao(
       await supabase.from("contas").update({ saldo_inicial_centavos: saldoBanco - soma }).eq("id", conta.id);
     }
 
+    // 3) Investimentos (patrimônio). Falha aqui não derruba a importação dos lançamentos.
+    // O conector é "MeuPluggy"; o banco vem do nome das contas ("Banco Santander…" → "Santander").
+    const instituicao =
+      contasPluggy
+        .map((a) => (a.name ?? "").replace(/^banco\s+/i, "").trim().split(/\s+/)[0])
+        .find(Boolean) ?? resumo.banco;
+    await sincronizarInvestimentos(supabase, userId, conexao, instituicao).catch((e) =>
+      console.error(`Investimentos (${resumo.banco ?? conexao.id}):`, e instanceof Error ? e.message : e),
+    );
+
     await supabase
       .from("conexoes")
       .update({ sincronizado_em: new Date().toISOString(), erro: null })
@@ -195,6 +206,37 @@ export async function sincronizarConexao(
     await supabase.from("conexoes").update({ erro: resumo.erro }).eq("id", conexao.id);
   }
   return resumo;
+}
+
+/** Grava os investimentos da conexão e apaga os que o banco não lista mais. */
+async function sincronizarInvestimentos(supabase: SupabaseClient, userId: string, conexao: Conexao, banco: string | null) {
+  const lista = await buscarInvestimentos(conexao.pluggy_item_id);
+  const agora = new Date().toISOString();
+  const linhas = lista.map((i) => ({
+    user_id: userId,
+    conexao_id: conexao.id,
+    pluggy_investment_id: i.id,
+    nome: i.name?.trim() || i.subtype || i.type,
+    tipo: i.type,
+    subtipo: i.subtype ?? null,
+    instituicao: banco,
+    saldo_centavos: centavos(i.balance ?? 0),
+    vencimento: i.dueDate ? dataLocal(i.dueDate) : null,
+    situacao: i.status ?? null,
+    atualizado_em: agora,
+  }));
+  if (linhas.length) {
+    const { error } = await supabase.from("investimentos").upsert(linhas, { onConflict: "user_id,pluggy_investment_id" });
+    if (error) throw new Error(error.message);
+  }
+  const ids = new Set(lista.map((i) => i.id));
+  const { data: atuais, error } = await supabase
+    .from("investimentos")
+    .select("id, pluggy_investment_id")
+    .eq("conexao_id", conexao.id);
+  if (error) throw new Error(error.message);
+  const sumiram = (atuais ?? []).filter((a) => !ids.has(a.pluggy_investment_id)).map((a) => a.id);
+  if (sumiram.length) await supabase.from("investimentos").delete().in("id", sumiram);
 }
 
 async function cartoesParaPagamento(

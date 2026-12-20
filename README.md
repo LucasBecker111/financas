@@ -14,6 +14,7 @@ App de finanças pessoais (uso próprio). Next.js 16 + Supabase. Regras de negó
    6. `20261214000100_pagamento_e_meta.sql`
    7. `20261219000000_categoria_fixa.sql`
    8. `20261219000100_cartao_adicional.sql`
+   9. `20261220000000_patrimonio.sql`
 
    Quando aparecerem arquivos novos nessa pasta, rode só os novos, também em ordem.
 3. **Authentication → Users → Add user**: crie o seu usuário (e-mail e senha).

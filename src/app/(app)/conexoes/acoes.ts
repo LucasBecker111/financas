@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { exigirUsuario, voltar } from "@/lib/supabase/acesso";
 import { criarConnectToken, idDoMeuPluggy, pluggyConfigurado } from "@/lib/pluggy/api";
 import { sincronizarConexao } from "@/lib/pluggy/sincronizar";
+import { registrarFoto } from "@/lib/patrimonio-dados";
+import { hoje } from "@/lib/datas";
 
 const PAGINA = "/conexoes";
 
@@ -45,6 +47,10 @@ export async function salvarBancosConectados(itemIds: string[]) {
 
   const resumos = [];
   for (const c of conexoes) resumos.push(await sincronizarConexao(supabase, user.id, c));
+  // Foto do patrimônio do mês (gráfico de evolução). Não derruba a sincronização.
+  await registrarFoto(supabase, user.id, hoje()).catch((e) =>
+    console.error("Foto do patrimônio:", e instanceof Error ? e.message : e),
+  );
   revalidatePath("/", "layout");
   const total = resumos.reduce((s, r) => s + r.importados, 0);
   const texto = `${validos.length} banco(s) conectado(s). Sincronizado: ${total} lançamentos.`;
@@ -88,6 +94,10 @@ export async function sincronizarTudo() {
 
   const resumos = [];
   for (const c of conexoes) resumos.push(await sincronizarConexao(supabase, user.id, c));
+  // Foto do patrimônio do mês (gráfico de evolução). Não derruba a sincronização.
+  await registrarFoto(supabase, user.id, hoje()).catch((e) =>
+    console.error("Foto do patrimônio:", e instanceof Error ? e.message : e),
+  );
   revalidatePath("/", "layout");
 
   const erros = resumos.filter((r) => r.erro);

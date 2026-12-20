@@ -69,6 +69,17 @@ export type PluggyTransacao = {
   } | null;
 };
 
+/** Investimento (GET /investments): só os campos usados no patrimônio. */
+export type PluggyInvestimento = {
+  id: string;
+  name: string;
+  type: string;
+  subtype?: string | null;
+  balance?: number | null;
+  status?: string | null;
+  dueDate?: string | null;
+};
+
 export class ErroPluggy extends Error {
   constructor(
     message: string,
@@ -187,6 +198,10 @@ export function buscarContas(itemId: string) {
 
 export function buscarFaturas(accountId: string) {
   return todasAsPaginas<PluggyFatura>(`/bills?accountId=${encodeURIComponent(accountId)}`);
+}
+
+export function buscarInvestimentos(itemId: string) {
+  return todasAsPaginas<PluggyInvestimento>(`/investments?itemId=${encodeURIComponent(itemId)}`);
 }
 
 /** Todas as transações da conta (/v2, cursor: cola o `next` no caminho até vir null). */

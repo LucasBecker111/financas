@@ -5,7 +5,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowLeftRightIcon, CalendarDaysIcon, CreditCardIcon, LineChartIcon, PiggyBankIcon, PlugIcon, PlusIcon, TagsIcon, WalletIcon } from "lucide-react";
+import { ArrowLeftRightIcon, CalendarDaysIcon, CreditCardIcon, LandmarkIcon, LineChartIcon, PiggyBankIcon, PlugIcon, PlusIcon, TagsIcon, WalletIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 type Item = { href: string; texto: string; Icone: typeof WalletIcon; novo?: string };
@@ -19,6 +19,7 @@ const SECOES: { titulo: string | null; itens: Item[] }[] = [
       { href: "/faturas", texto: "Faturas", Icone: CreditCardIcon },
       { href: "/orcamento", texto: "Orçamento", Icone: PiggyBankIcon },
       { href: "/fluxo-de-caixa", texto: "Fluxo de caixa", Icone: LineChartIcon },
+      { href: "/patrimonio", texto: "Patrimônio", Icone: LandmarkIcon },
     ],
   },
   {
