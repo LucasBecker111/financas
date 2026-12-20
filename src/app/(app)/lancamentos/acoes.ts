@@ -176,6 +176,14 @@ export async function editarLancamento(id: string, f: FormData) {
 /** Categoria escolhida na lista; numa compra parcelada vale para todas as parcelas. */
 export async function definirCategoria(id: string, categoriaId: string | null) {
   const { supabase } = await exigirUsuario();
+  const compraPrevista = compraDaPrevista(id);
+  if (compraPrevista) {
+    if (categoriaId !== null && !UUID.test(categoriaId)) throw new Error("Categoria inválida.");
+    const { error } = await supabase.from("lancamentos").update({ categoria_id: categoriaId }).eq("compra_id", compraPrevista);
+    if (error) throw new Error(`Não foi possível salvar a categoria: ${error.message}`);
+    revalidatePath("/", "layout");
+    return;
+  }
   const linha = await carregar(supabase, id);
   if (!linha) return;
   const q = supabase.from("lancamentos").update({ categoria_id: categoriaId });
@@ -186,19 +194,27 @@ export async function definirCategoria(id: string, categoriaId: string | null) {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Parcela prevista ("prevista:<compra>:<n>", não gravada): a compra dela, para classificar. */
+function compraDaPrevista(id: string): string | null {
+  const m = /^prevista:([0-9a-f-]{36}):\d+$/i.exec(id);
+  return m && UUID.test(m[1]) ? m[1] : null;
+}
+
 /**
  * Categoria em lote: grava nos lançamentos marcados; compra parcelada leva todas as parcelas
  * (como no seletor de cada linha). Devolve quantos lançamentos marcados foram alterados.
  */
 export async function definirCategoriaEmLote(ids: string[], categoriaId: string | null): Promise<number> {
   const { supabase } = await exigirUsuario();
-  const validos = [...new Set(ids)].filter((id) => UUID.test(id));
-  if (!validos.length) return 0;
+  const unicos = [...new Set(ids)];
+  const validos = unicos.filter((id) => UUID.test(id));
+  const dePrevistas = unicos.map(compraDaPrevista).filter((c): c is string => !!c);
+  if (!validos.length && !dePrevistas.length) return 0;
   if (validos.length > 5000) throw new Error("Selecione no máximo 5.000 lançamentos de uma vez.");
   if (categoriaId !== null && !UUID.test(categoriaId)) throw new Error("Categoria inválida.");
   const BLOCO = 200; // ids por chamada, para a URL não ficar grande demais
-  const compras = new Set<string>();
-  let alterados = 0;
+  const compras = new Set<string>(dePrevistas);
+  let alterados = dePrevistas.length;
   for (let i = 0; i < validos.length; i += BLOCO) {
     const bloco = validos.slice(i, i + BLOCO);
     const { data, error } = await supabase

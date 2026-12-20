@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { combinaBusca, combinaTipo, resumo } from "./lancamentos.ts";
+import { categoriasHerdadas, combinaBusca, combinaTipo, resumo } from "./lancamentos.ts";
 
 describe("resumo do mês", () => {
   it("pagamento de fatura e transferência não contam como despesa", () => {
@@ -41,7 +41,29 @@ describe("filtro receitas / despesas", () => {
     assert.deepEqual([salario, compra, estorno, pagamento, transf].map((l) => combinaTipo(l, "receitas")), [true, false, false, false, false]);
     assert.deepEqual([salario, compra, estorno, pagamento, transf].map((l) => combinaTipo(l, "despesas")), [false, true, true, false, false]);
   });
+  it("parcelas: só lançamentos de compra parcelada", () => {
+    const parcela = { tipo: "normal", valor_centavos: -15000, compra_id: "c1" };
+    assert.deepEqual([salario, compra, estorno, parcela].map((l) => combinaTipo(l, "parcelas")), [false, false, false, true]);
+  });
   it("todas mostra também transferências e pagamentos de fatura", () => {
     assert.ok([salario, compra, estorno, pagamento, transf].every((l) => combinaTipo(l, "todas")));
+  });
+});
+
+describe("parcela nova herda a categoria da compra", () => {
+  it("preenche só as sem categoria, com a da parcela de maior número classificada", () => {
+    const p = (id: string, compra_id: string | null, categoria_id: string | null, parcela_numero: number) => ({
+      id, compra_id, categoria_id, parcela_numero,
+    });
+    const r = categoriasHerdadas([
+      p("a1", "A", "vestuario", 1),
+      p("a2", "A", "presentes", 2), // "só esta" mudou: vale a mais recente
+      p("a3", "A", null, 3),
+      p("b1", "B", null, 1), // compra sem categoria: nada a herdar
+      p("c1", "C", "saude", 1),
+      p("c2", "C", "viagens", 2), // já escolhida: não muda
+      p("x", null, null, 1),
+    ]);
+    assert.deepEqual([...r], [["presentes", ["a3"]]]);
   });
 });

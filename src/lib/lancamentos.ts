@@ -18,6 +18,8 @@ export type LancamentoLinha = {
   pendente?: boolean;
   fatura_do_banco?: boolean;
   pluggy_transaction_id?: string | null;
+  /** Parcela prevista (ainda não lançada pelo banco): não existe no banco de dados. */
+  prevista?: boolean;
 };
 
 export const COLUNAS_LANCAMENTO =
@@ -65,15 +67,44 @@ export function combinaBusca(descricao: string, busca: string): boolean {
   return palavras.every((p) => alvo.includes(p));
 }
 
-export type FiltroTipo = "todas" | "receitas" | "despesas";
+export type FiltroTipo = "todas" | "receitas" | "despesas" | "parcelas";
 
 /**
  * Receitas = entradas; despesas = saídas e estornos do cartão (abatem gasto).
  * Transferências e pagamentos de fatura não são nenhum dos dois (só em "todas").
+ * Parcelas = lançamentos de compra parcelada (com `compra_id`).
  */
-export function combinaTipo(l: { tipo: string; valor_centavos: number }, filtro: FiltroTipo): boolean {
+export function combinaTipo(
+  l: { tipo: string; valor_centavos: number; compra_id?: string | null },
+  filtro: FiltroTipo,
+): boolean {
   if (filtro === "todas") return true;
+  if (filtro === "parcelas") return !!l.compra_id;
   if (!contaNoResultado(l)) return false;
   const despesa = Number(l.valor_centavos) < 0 || l.tipo === "estorno";
   return filtro === "despesas" ? despesa : !despesa;
+}
+
+/**
+ * Parcelas sem categoria que herdam a das outras parcelas da mesma compra (a parcela nova que
+ * chega do banco). Vale a categoria da parcela de maior número já classificada.
+ * Devolve categoria -> ids a preencher.
+ */
+export function categoriasHerdadas(
+  parcelas: { id: string; compra_id: string | null; categoria_id: string | null; parcela_numero: number | null }[],
+): Map<string, string[]> {
+  const daCompra = new Map<string, { categoria: string; numero: number }>();
+  for (const p of parcelas) {
+    if (!p.compra_id || !p.categoria_id) continue;
+    const atual = daCompra.get(p.compra_id);
+    const numero = p.parcela_numero ?? 0;
+    if (!atual || numero > atual.numero) daCompra.set(p.compra_id, { categoria: p.categoria_id, numero });
+  }
+  const r = new Map<string, string[]>();
+  for (const p of parcelas) {
+    if (!p.compra_id || p.categoria_id) continue;
+    const cat = daCompra.get(p.compra_id)?.categoria;
+    if (cat) r.set(cat, [...(r.get(cat) ?? []), p.id]);
+  }
+  return r;
 }

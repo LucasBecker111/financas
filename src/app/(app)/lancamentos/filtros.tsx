@@ -143,6 +143,7 @@ export function FiltroDeTipo({ atual }: { atual: FiltroTipo }) {
       <option value="todas">Todas</option>
       <option value="receitas">Receitas</option>
       <option value="despesas">Despesas</option>
+      <option value="parcelas">Parcelas</option>
     </select>
   );
 }

@@ -3,6 +3,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buscarTudo } from "../contas";
+import { categoriasHerdadas } from "../lancamentos";
 import {
   buscarContas,
   buscarFaturas,
@@ -276,6 +277,21 @@ async function cartoesParaPagamento(
   });
 }
 
+/** Parcela nova sem categoria herda a categoria das outras parcelas da mesma compra. */
+async function herdarCategorias(supabase: SupabaseClient, compras: string[]) {
+  for (let i = 0; i < compras.length; i += 200) {
+    const { data, error } = await supabase
+      .from("lancamentos")
+      .select("id, compra_id, categoria_id, parcela_numero")
+      .in("compra_id", compras.slice(i, i + 200));
+    if (error) throw new Error(`Herdando categorias: ${error.message}`);
+    for (const [categoria, ids] of categoriasHerdadas(data ?? [])) {
+      const { error: e } = await supabase.from("lancamentos").update({ categoria_id: categoria }).in("id", ids);
+      if (e) throw new Error(`Herdando categorias: ${e.message}`);
+    }
+  }
+}
+
 /**
  * Grava as linhas importadas de uma conta/cartão: insere ou atualiza pelo ID do Pluggy e
  * apaga as importadas que o banco não lista mais. Compra movida à mão mantém a fatura escolhida.
@@ -341,6 +357,8 @@ async function salvar(
       if (e) throw new Error(`Gravando lançamentos: ${e.message}`);
     }
   }
+
+  await herdarCategorias(supabase, [...new Set(linhas.map((l) => l.compra_id).filter((c): c is string => !!c))]);
 
   const atuais = new Set(linhas.map((l) => l.pluggy_transaction_id));
   const sumiram = existentes.filter((e) => !atuais.has(e.pluggy_transaction_id)).map((e) => e.id);

@@ -29,6 +29,7 @@ import {
   type LancamentoLinha,
 } from "@/lib/lancamentos";
 import { buscarTudo } from "@/lib/contas";
+import { carregarPrevistas } from "@/lib/parcelas-previstas-dados";
 import { cn } from "@/lib/utils";
 import { arvore, COLUNAS_CATEGORIA, nomeCompleto, type Categoria } from "@/lib/categorias";
 import { OpcoesCategoria } from "@/components/categorias";
@@ -67,7 +68,8 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
   // Busca (grafia semelhante: sem acento e sem maiúsculas, feita aqui) e tipo.
   const busca = typeof sp.busca === "string" ? sp.busca.slice(0, 100) : "";
   const todosMeses = sp.todos === "1" && busca.trim() !== "";
-  const tipoFiltro: FiltroTipo = sp.tipo === "receitas" || sp.tipo === "despesas" ? sp.tipo : "todas";
+  const tipoFiltro: FiltroTipo =
+    sp.tipo === "receitas" || sp.tipo === "despesas" || sp.tipo === "parcelas" ? sp.tipo : "todas";
 
   const consultar = () => {
     let q = supabase.from("lancamentos").select(COLUNAS_LANCAMENTO);
@@ -85,7 +87,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
     }
   };
 
-  const [lancR, contasR, cartoesR, semR, resumoR] = await Promise.all([
+  const [lancR, contasR, cartoesR, semR, resumoR, previstasR] = await Promise.all([
     lerLancamentos(),
     supabase.from("contas").select("id, nome").order("nome"),
     supabase.from("cartoes").select("id, nome").order("nome"),
@@ -100,14 +102,43 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
       .select("categoria_id, valor_centavos, tipo, cartao_id")
       .eq("mes_caixa", `${mes}-01`)
       .not("tipo", "in", "(transferencia,pagamento_fatura)"),
+    // Parcelas que o banco ainda não lançou (faturas que não fecharam): entram no mês, marcadas.
+    todosMeses ? Promise.resolve([]) : carregarPrevistas(supabase, dataHoje).catch(() => []),
   ]);
-  const semCategoria = semR.count ?? 0;
+  const previstas: LancamentoLinha[] = previstasR
+    .filter((p) => p.mes_caixa === `${mes}-01`)
+    .map((p) => ({
+      id: p.id,
+      descricao: p.descricao,
+      valor_centavos: p.valor_centavos,
+      data: p.data,
+      tipo: "normal",
+      conta_id: null,
+      cartao_id: p.cartao_id,
+      fatura_cartao_id: p.cartao_id,
+      vencimento_fatura: p.vencimento,
+      fatura_manual: false,
+      parcela_numero: p.numero,
+      parcela_total: p.total,
+      compra_id: p.compra_id,
+      categoria_id: p.categoria_id,
+      prevista: true,
+    }));
+  const semCategoria = (semR.count ?? 0) + previstas.filter((p) => !p.categoria_id).length;
   const gastos = gastosPorGrupo(
-    (resumoR.data ?? []) as { categoria_id: string | null; valor_centavos: number; tipo: string; cartao_id: string | null }[],
+    [
+      ...((resumoR.data ?? []) as { categoria_id: string | null; valor_centavos: number; tipo: string; cartao_id: string | null }[]),
+      ...previstas.map((p) => ({ categoria_id: p.categoria_id ?? null, valor_centavos: p.valor_centavos, tipo: p.tipo, cartao_id: p.cartao_id })),
+    ],
     porId,
   );
   const maiorGasto = Math.max(1, ...gastos.map((g) => g.valor));
-  const lancamentos = lancR.data.filter((l) => combinaBusca(l.descricao, busca) && combinaTipo(l, tipoFiltro));
+  const previstasDoFiltro = previstas.filter((p) =>
+    filtro === "sem" ? !p.categoria_id : doFiltro.length ? doFiltro.includes(p.categoria_id ?? "") : true,
+  );
+  const lancamentos = [...lancR.data, ...previstasDoFiltro]
+    .filter((l) => combinaBusca(l.descricao, busca) && combinaTipo(l, tipoFiltro))
+    .sort((a, b) => (a.data < b.data ? 1 : a.data > b.data ? -1 : 0));
   const filtrando = !!filtro || busca.trim() !== "" || tipoFiltro !== "todas";
   // Parâmetros dos filtros, para mantê-los ao trocar de mês.
   const manter = new URLSearchParams();
@@ -130,7 +161,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
     ? [
         busca.trim() && `"${busca.trim()}"`,
         nomeCategoriaFiltro,
-        tipoFiltro === "receitas" ? "receitas" : tipoFiltro === "despesas" ? "despesas" : null,
+        tipoFiltro === "todas" ? null : tipoFiltro,
       ]
         .filter(Boolean)
         .join(" · ")
@@ -415,7 +446,7 @@ function Linha({
   const fatura = l.cartao_id && l.vencimento_fatura ? `fatura ${dataBr(l.vencimento_fatura).slice(3)}` : null;
 
   return (
-    <tr className="relative border-b border-border transition-colors last:border-0 hover:bg-muted">
+    <tr className={cn("relative border-b border-border transition-colors last:border-0 hover:bg-muted", l.prevista && "bg-muted/30")}>
       {selecao && <td className="py-2.5 ps-5">{selecao}</td>}
       <td className={cn("hidden py-2.5 text-muted-foreground tabular-nums sm:table-cell", selecao ? "ps-2" : "ps-5")}>
         {dataBr(l.data)}
@@ -426,12 +457,21 @@ function Linha({
             <Icone className="size-4" />
           </span>
           <div className="min-w-0">
-            <Link
-              href={`/lancamentos/${l.id}?mes=${mes}`}
-              className="block truncate leading-tight font-semibold text-foreground after:absolute after:inset-0"
-            >
-              {l.descricao}
-            </Link>
+            {l.prevista ? (
+              <span
+                className="block truncate leading-tight font-semibold text-foreground/70"
+                title="Parcela prevista: o banco lança quando a fatura fechar"
+              >
+                {l.descricao}
+              </span>
+            ) : (
+              <Link
+                href={`/lancamentos/${l.id}?mes=${mes}`}
+                className="block truncate leading-tight font-semibold text-foreground after:absolute after:inset-0"
+              >
+                {l.descricao}
+              </Link>
+            )}
             <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
               <span className="truncate text-xs text-muted-foreground sm:hidden">{dataBr(l.data)} ·</span>
               <span className="truncate text-xs text-muted-foreground lg:hidden">{onde}</span>
@@ -441,6 +481,7 @@ function Linha({
                   {l.parcela_numero}/{l.parcela_total}
                 </Etiqueta>
               )}
+              {l.prevista && <Etiqueta>prevista</Etiqueta>}
               {l.tipo === "estorno" && <Etiqueta cor="verde">estorno</Etiqueta>}
               {l.tipo === "transferencia" && <Etiqueta>transferência</Etiqueta>}
               {l.tipo === "pagamento_fatura" && <Etiqueta cor="primaria">pagamento de fatura</Etiqueta>}
