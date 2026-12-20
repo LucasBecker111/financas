@@ -134,6 +134,21 @@
   * {
     @apply border-border outline-ring/50;
   }
+  /* Listas nativas (select) seguem o tema: sem isso, no escuro abriam brancas com texto claro. */
+  :root {
+    color-scheme: light;
+  }
+  .dark {
+    color-scheme: dark;
+  }
+  option,
+  optgroup {
+    background-color: var(--popover);
+    color: var(--popover-foreground);
+  }
+  option:disabled {
+    color: var(--muted-foreground);
+  }
   body {
     @apply bg-background text-foreground font-sans;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";

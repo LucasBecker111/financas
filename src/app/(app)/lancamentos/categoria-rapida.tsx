@@ -2,7 +2,7 @@
 
 // Seletor de categoria direto na lista (grava ao escolher) e filtro por categoria.
 import { useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { Grupo } from "@/lib/categorias";
 import { OpcoesCategoria } from "@/components/categorias";
 import { cn } from "@/lib/utils";
@@ -47,24 +47,27 @@ export function CategoriaRapida({
 }
 
 export function FiltroCategoria({
-  mes,
   atual,
   grupos,
   semCategoria,
 }: {
-  mes: string;
   atual: string;
   grupos: Grupo[];
   semCategoria: number;
 }) {
   const router = useRouter();
+  const caminho = usePathname();
+  const params = useSearchParams();
   return (
     <select
       aria-label="Filtrar por categoria"
       defaultValue={atual}
       onChange={(e) => {
-        const v = e.target.value;
-        router.push(`/lancamentos?mes=${mes}${v ? `&categoria=${v}` : ""}`);
+        // Troca só a categoria; mês, busca e tipo continuam.
+        const p = new URLSearchParams(params);
+        if (e.target.value) p.set("categoria", e.target.value);
+        else p.delete("categoria");
+        router.push(`${caminho}?${p}`);
       }}
       className="h-8 max-w-56 cursor-pointer rounded-md border border-input bg-transparent px-2 text-xs outline-none focus-visible:border-ring dark:bg-input/30"
     >

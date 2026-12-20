@@ -43,3 +43,37 @@ export function resumo(lancamentos: { tipo: string; valor_centavos: number }[]) 
   }
   return { entradas, saidas, resultado: entradas + saidas };
 }
+
+/** Texto para comparar: sem acento, minúsculo, espaços simples. */
+export function normalizar(texto: string): string {
+  return texto
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Busca por grafia semelhante: ignora maiúsculas e acentos, e cada palavra digitada
+ * pode estar em qualquer parte da descrição ("pao acucar" acha "PÃO DE AÇÚCAR 123").
+ */
+export function combinaBusca(descricao: string, busca: string): boolean {
+  const palavras = normalizar(busca).split(" ").filter(Boolean);
+  if (!palavras.length) return true;
+  const alvo = normalizar(descricao);
+  return palavras.every((p) => alvo.includes(p));
+}
+
+export type FiltroTipo = "todas" | "receitas" | "despesas";
+
+/**
+ * Receitas = entradas; despesas = saídas e estornos do cartão (abatem gasto).
+ * Transferências e pagamentos de fatura não são nenhum dos dois (só em "todas").
+ */
+export function combinaTipo(l: { tipo: string; valor_centavos: number }, filtro: FiltroTipo): boolean {
+  if (filtro === "todas") return true;
+  if (!contaNoResultado(l)) return false;
+  const despesa = Number(l.valor_centavos) < 0 || l.tipo === "estorno";
+  return filtro === "despesas" ? despesa : !despesa;
+}

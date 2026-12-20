@@ -19,13 +19,23 @@ import {
   campo,
   tituloDoMes,
 } from "@/components/comum";
-import { COLUNAS_LANCAMENTO, contaNoResultado, resumo, type LancamentoLinha } from "@/lib/lancamentos";
+import {
+  COLUNAS_LANCAMENTO,
+  combinaBusca,
+  combinaTipo,
+  contaNoResultado,
+  resumo,
+  type FiltroTipo,
+  type LancamentoLinha,
+} from "@/lib/lancamentos";
+import { buscarTudo } from "@/lib/contas";
 import { cn } from "@/lib/utils";
 import { arvore, COLUNAS_CATEGORIA, nomeCompleto, type Categoria } from "@/lib/categorias";
 import { OpcoesCategoria } from "@/components/categorias";
 import { criarLancamento } from "./acoes";
 import { CategoriaRapida, FiltroCategoria } from "./categoria-rapida";
 import { BarraLote, CaixaLinha, CaixaTodos, SelecaoLote } from "./selecao-lote";
+import { BuscaLancamentos, FiltroDeTipo } from "./filtros";
 
 export default function Pagina(props: PageProps<"/lancamentos">) {
   return (
@@ -54,12 +64,29 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
   const filtro = typeof sp.categoria === "string" ? sp.categoria : "";
   const doFiltro = filtro && filtro !== "sem" ? [filtro, ...categorias.filter((c) => c.grupo_id === filtro).map((c) => c.id)] : [];
 
-  let consulta = supabase.from("lancamentos").select(COLUNAS_LANCAMENTO).eq("mes_caixa", `${mes}-01`);
-  if (filtro === "sem") consulta = consulta.is("categoria_id", null);
-  else if (doFiltro.length) consulta = consulta.in("categoria_id", doFiltro);
+  // Busca (grafia semelhante: sem acento e sem maiúsculas, feita aqui) e tipo.
+  const busca = typeof sp.busca === "string" ? sp.busca.slice(0, 100) : "";
+  const todosMeses = sp.todos === "1" && busca.trim() !== "";
+  const tipoFiltro: FiltroTipo = sp.tipo === "receitas" || sp.tipo === "despesas" ? sp.tipo : "todas";
+
+  const consultar = () => {
+    let q = supabase.from("lancamentos").select(COLUNAS_LANCAMENTO);
+    if (!todosMeses) q = q.eq("mes_caixa", `${mes}-01`);
+    if (filtro === "sem") q = q.is("categoria_id", null);
+    else if (doFiltro.length) q = q.in("categoria_id", doFiltro);
+    return q.order("data", { ascending: false }).order("created_at", { ascending: false }).order("id");
+  };
+  const lerLancamentos = async (): Promise<{ data: LancamentoLinha[]; error: { message: string } | null }> => {
+    try {
+      const data = await buscarTudo<LancamentoLinha>((de, ate) => consultar().range(de, ate));
+      return { data, error: null };
+    } catch (e) {
+      return { data: [], error: { message: e instanceof Error ? e.message : String(e) } };
+    }
+  };
 
   const [lancR, contasR, cartoesR, semR, resumoR] = await Promise.all([
-    consulta.order("data", { ascending: false }).order("created_at", { ascending: false }),
+    lerLancamentos(),
     supabase.from("contas").select("id, nome").order("nome"),
     supabase.from("cartoes").select("id, nome").order("nome"),
     supabase
@@ -80,7 +107,15 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
     porId,
   );
   const maiorGasto = Math.max(1, ...gastos.map((g) => g.valor));
-  const lancamentos = (lancR.data ?? []) as LancamentoLinha[];
+  const lancamentos = lancR.data.filter((l) => combinaBusca(l.descricao, busca) && combinaTipo(l, tipoFiltro));
+  const filtrando = !!filtro || busca.trim() !== "" || tipoFiltro !== "todas";
+  // Parâmetros dos filtros, para mantê-los ao trocar de mês.
+  const manter = new URLSearchParams();
+  if (filtro) manter.set("categoria", filtro);
+  if (busca) manter.set("busca", busca);
+  if (todosMeses) manter.set("todos", "1");
+  if (tipoFiltro !== "todas") manter.set("tipo", tipoFiltro);
+  const extra = manter.size ? `&${manter}` : "";
   const contas = (contasR.data ?? []) as { id: string; nome: string }[];
   const cartoes = (cartoesR.data ?? []) as { id: string; nome: string }[];
   const nome = new Map([...contas, ...cartoes].map((c) => [c.id, c.nome]));
@@ -89,8 +124,18 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
   // Soma do filtro: o que entra no resultado (sem transferências e pagamentos de fatura).
   const lote = categorias.length > 0; // seleção em lote serve para trocar categoria
   const somaFiltro = lancamentos.filter(contaNoResultado).reduce((s, l) => s + Number(l.valor_centavos), 0);
-  const nomeFiltro =
+  const nomeCategoriaFiltro =
     filtro === "sem" ? "Sem categoria" : filtro && porId.get(filtro) ? nomeCompleto(porId.get(filtro)!, porId) : null;
+  const nomeFiltro = filtrando
+    ? [
+        busca.trim() && `"${busca.trim()}"`,
+        nomeCategoriaFiltro,
+        tipoFiltro === "receitas" ? "receitas" : tipoFiltro === "despesas" ? "despesas" : null,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : null;
+  const periodo = todosMeses ? "todos os meses" : tituloDoMes(mes);
   const resultado = entradas + saidas;
   const dataPadrao = mesDe(dataHoje) === mes ? dataHoje : `${mes}-01`;
 
@@ -99,7 +144,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
       <Cabecalho
         secao="Lançamentos"
         titulo={tituloDoMes(mes)}
-        acao={<SeletorDeMes mes={mes} href={(m) => `/lancamentos?mes=${m}`} />}
+        acao={<SeletorDeMes mes={mes} href={(m) => `/lancamentos?mes=${m}${extra}`} />}
       />
       <div className="space-y-5">
         <Mensagens erro={sp.erro} ok={sp.ok} />
@@ -231,21 +276,20 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
           </div>
         )}
 
-        <SelecaoLote key={`${mes}|${filtro}`}>
+        <SelecaoLote key={`${mes}|${filtro}|${busca}|${todosMeses}|${tipoFiltro}`}>
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-4">
             <div className="flex min-w-0 items-center gap-3">
-              <p className="text-sm font-semibold">Lançamentos do mês</p>
+              <p className="text-sm font-semibold">{todosMeses ? "Resultado da busca" : "Lançamentos do mês"}</p>
               <span className="text-xs text-muted-foreground tabular-nums">
                 {lancamentos.length} {lancamentos.length === 1 ? "lançamento" : "lançamentos"}
+                {todosMeses && " · todos os meses"}
               </span>
             </div>
-            {categorias.length > 0 && (
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                {nomeFiltro && (
+            {nomeFiltro && (
                   <span
                     className="rounded-md bg-muted px-2.5 py-1 text-xs tabular-nums"
-                    title={`Soma de ${nomeFiltro} em ${tituloDoMes(mes)} (sem transferências e pagamentos de fatura)`}
+                    title={`Soma de ${nomeFiltro} em ${periodo} (sem transferências e pagamentos de fatura)`}
                   >
                     <span className="text-muted-foreground">Total:</span>{" "}
                     <span className={cn("font-bold", somaFiltro > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-foreground")}>
@@ -253,9 +297,13 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
                       {formatarReais(somaFiltro)}
                     </span>
                   </span>
-                )}
-                <FiltroCategoria key={filtro} mes={mes} atual={filtro} grupos={grupos} semCategoria={semCategoria} />
-              </div>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 border-b border-border px-5 py-3">
+            <BuscaLancamentos busca={busca} todos={todosMeses} />
+            <FiltroDeTipo key={tipoFiltro} atual={tipoFiltro} />
+            {categorias.length > 0 && (
+              <FiltroCategoria key={filtro} atual={filtro} grupos={grupos} semCategoria={semCategoria} />
             )}
           </div>
           {lancamentos.length ? (
@@ -302,7 +350,9 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
             </table>
           ) : (
             <p className="py-16 text-center text-sm text-muted-foreground">
-              {filtro ? "Nenhum lançamento com essa categoria neste mês." : "Nenhum lançamento neste mês."}
+              {filtrando
+                ? `Nenhum lançamento com esses filtros ${todosMeses ? "em nenhum mês" : "neste mês"}.`
+                : "Nenhum lançamento neste mês."}
             </p>
           )}
         </div>
