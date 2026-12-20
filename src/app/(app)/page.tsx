@@ -165,16 +165,39 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
               direita={formatarReais(v.parcelas.total)}
               rodape={`${v.parcelas.itens.length} ${v.parcelas.itens.length === 1 ? "parcela" : "parcelas"} nas faturas`}
             >
-              {v.parcelas.itens.map((p) => (
-                <li key={p.id} className="flex items-center gap-3 py-2 ps-14 pe-5 text-sm">
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate">{p.descricao}</span>
-                    <span className="block text-xs text-muted-foreground">
-                      {p.numero && p.total ? `${p.numero}/${p.total}` : "parcela"}
-                      {p.cartao_id && nomeCartao.get(p.cartao_id) ? ` · ${nomeCartao.get(p.cartao_id)}` : ""}
-                    </span>
-                  </span>
-                  <span className="font-medium tabular-nums">{formatarReais(p.valor)}</span>
+              {/* Por categoria só para ver: cada parcela conta uma vez, aqui no bloco. */}
+              {v.parcelas.porCategoria.map((g) => (
+                <li key={g.id ?? "sem"}>
+                  <details className="group/cat">
+                    <summary className="flex cursor-pointer list-none items-center gap-3 py-2 ps-14 pe-5 text-sm transition-colors hover:bg-muted/50 [&::-webkit-details-marker]:hidden">
+                      <span
+                        className={`size-2 shrink-0 rounded-full ${g.id ? "" : "bg-amber-500"}`}
+                        style={g.id ? { backgroundColor: g.cor ?? "#64748b" } : undefined}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className={`block truncate ${g.id ? "" : "text-amber-600"}`}>{g.nome}</span>
+                        <span className="block text-xs text-muted-foreground">
+                          {g.itens.length} {g.itens.length === 1 ? "parcela" : "parcelas"}
+                        </span>
+                      </span>
+                      <span className="font-medium tabular-nums">{formatarReais(g.total)}</span>
+                      <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open/cat:rotate-180" />
+                    </summary>
+                    <ul className="pb-1">
+                      {g.itens.map((p) => (
+                        <li key={p.id} className="flex items-center gap-3 py-1.5 ps-[4.5rem] pe-[2.6rem] text-sm">
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate">{p.descricao}</span>
+                            <span className="block text-xs text-muted-foreground">
+                              {p.numero && p.total ? `${p.numero}/${p.total}` : "parcela"}
+                              {p.cartao_id && nomeCartao.get(p.cartao_id) ? ` · ${nomeCartao.get(p.cartao_id)}` : ""}
+                            </span>
+                          </span>
+                          <span className="tabular-nums text-muted-foreground">{formatarReais(p.valor)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
                 </li>
               ))}
             </Bloco>

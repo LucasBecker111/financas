@@ -4,14 +4,13 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buscarTudo, carregarContas } from "./contas";
 import { COLUNAS_FATURA, comSituacaoGrupo, type FaturaLinha } from "./faturas";
-import { faturaDaCompra } from "./fatura";
-import { parcelasPrevistas, type ParcelaConhecida } from "./parcelas-previstas";
+import { carregarPrevistas } from "./parcelas-previstas-dados";
 import { calcularPatrimonio, type Bem, type Investimento } from "./patrimonio";
 
 export type Foto = { mes: string; liquido_centavos: number; ativos: number; dividas_centavos: number };
 
 export async function carregarPatrimonio(supabase: SupabaseClient, hoje: string) {
-  const [{ contas }, invR, bensR, faturas, cartoesR, parcelas] = await Promise.all([
+  const [{ contas }, invR, bensR, faturas, previstas] = await Promise.all([
     carregarContas(supabase, hoje),
     supabase
       .from("investimentos")
@@ -23,30 +22,10 @@ export async function carregarPatrimonio(supabase: SupabaseClient, hoje: string)
     buscarTudo<FaturaLinha>((de, ate) =>
       supabase.from("faturas").select(COLUNAS_FATURA).order("cartao_id").order("vencimento").range(de, ate),
     ),
-    supabase.from("cartoes").select("id, dia_fechamento, dia_vencimento"),
-    buscarTudo<ParcelaConhecida>((de, ate) =>
-      supabase
-        .from("lancamentos")
-        .select("id, compra_id, cartao_id, descricao, data, parcela_numero, parcela_total, valor_centavos, vencimento_fatura")
-        .not("cartao_id", "is", null)
-        .not("compra_id", "is", null)
-        .order("id")
-        .range(de, ate),
-    ),
+    carregarPrevistas(supabase, hoje),
   ]);
   // Antes de rodar a migração do patrimônio as tabelas novas não existem: avisa na tela.
   const falta = invR.error?.message ?? bensR.error?.message ?? null;
-  if (cartoesR.error) throw new Error(cartoesR.error.message);
-
-  // Parcelas previstas de cada cartão, da fatura que ainda não fechou em diante.
-  const previstas = (cartoesR.data ?? []).flatMap((c) => {
-    const regra = { diaFechamento: c.dia_fechamento as number, diaVencimento: c.dia_vencimento as number };
-    return parcelasPrevistas(
-      parcelas.filter((p) => p.cartao_id === c.id),
-      new Map([[c.id as string, regra]]),
-      faturaDaCompra(hoje, regra).mesCaixa,
-    );
-  });
 
   const investimentos = (invR.data ?? []) as (Investimento & { atualizado_em: string })[];
   const bens = (bensR.data ?? []) as (Bem & { observacao: string | null; atualizado_em: string })[];

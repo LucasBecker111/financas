@@ -39,7 +39,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento/mes">, "sea
   const ano = Number(mes.slice(0, 4));
 
   const [carregado, metaR] = await Promise.all([
-    carregarDadosOrcamento(supabase, somarMeses(mes, -6), mes).catch((e: Error) => e),
+    carregarDadosOrcamento(supabase, somarMeses(mes, -6), mes, hoje()).catch((e: Error) => e),
     supabase.from("metas").select("economia_centavos").eq("mes", `${mes}-01`).maybeSingle(),
   ]);
   const meta = Number(metaR.data?.economia_centavos ?? 0);

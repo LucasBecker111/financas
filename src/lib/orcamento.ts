@@ -1,7 +1,8 @@
 // Orçamento e visão do ano. Regras (ver CLAUDE.md):
 // - Regime de caixa: cada lançamento conta no mês de `mes_caixa`.
 // - O previsto por categoria é o gasto NOVO do mês (à vista). Parcelas de compras
-//   (compra_id) ficam num bloco à parte, por cartão, e não entram nas categorias.
+//   (compra_id) ficam num bloco à parte, agrupadas pela categoria da compra (grupo →
+//   subcategoria), e não entram nas categorias de despesa.
 // - Pagamento de fatura e transferência ficam fora (contaNoResultado).
 // - Meses passados: realizado. Mês atual e futuros: o maior entre previsto e realizado.
 import { contaNoResultado } from "./lancamentos.ts";
@@ -67,6 +68,35 @@ export function parcelasPorCartao(lancs: LancOrc[]) {
   return r;
 }
 
+/** Parcelas do ano por grupo → subcategoria (só linhas com valor), "Sem categoria" por último. */
+export function parcelasPorCategoria(lancs: LancOrc[], categorias: Categoria[], meses: string[]): LinhaAno[] {
+  const despesas = categorias.filter((c) => c.tipo === "despesa");
+  const ids = new Set(despesas.map((c) => c.id));
+  const porCat = new Map<string, Map<string, number>>(); // categoria -> mês -> centavos (positivo)
+  for (const l of lancs) {
+    if (!contaNoResultado(l) || !ehParcela(l)) continue;
+    const chave = l.categoria_id && ids.has(l.categoria_id) ? l.categoria_id : SEM_DESPESA;
+    const m = porCat.get(chave) ?? new Map<string, number>();
+    const mes = mesDaLinha(l.mes_caixa);
+    m.set(mes, (m.get(mes) ?? 0) - Number(l.valor_centavos));
+    porCat.set(chave, m);
+  }
+  const valores = (id: string) => meses.map((mes) => porCat.get(id)?.get(mes) ?? 0);
+  const temValor = (xs: number[]) => xs.some((x) => x !== 0);
+  const linhas: LinhaAno[] = arvore(despesas)
+    .map((g) => {
+      const subs = g.subcategorias
+        .map((s) => ({ id: s.id, nome: s.nome, cor: g.cor, valores: valores(s.id), subs: [] }))
+        .filter((s) => temValor(s.valores));
+      const total = subs.reduce((t, s) => t.map((v, i) => v + s.valores[i]), valores(g.id));
+      return { id: g.id, nome: g.nome, cor: g.cor, valores: total, subs };
+    })
+    .filter((g) => temValor(g.valores));
+  const sem = valores(SEM_DESPESA);
+  if (temValor(sem)) linhas.push({ id: SEM_DESPESA, nome: "Sem categoria", cor: null, valores: sem, subs: [] });
+  return linhas;
+}
+
 /** Orçado: mês (YYYY-MM) -> categoria -> centavos. */
 export function orcadoPorMes(orcs: Orc[]) {
   const r = new Map<string, Map<string, number>>();
@@ -126,7 +156,8 @@ export type VisaoDoAno = {
   meses: { mes: string; situacao: Situacao }[];
   receitas: LinhaAno[];
   despesas: LinhaAno[];
-  parcelas: { id: string; valores: number[] }[];
+  /** Parcelas por grupo → subcategoria da compra; "Sem categoria" por último. */
+  parcelas: LinhaAno[];
   totais: { receitas: number[]; despesas: number[]; saldo: number[]; acumulado: number[] };
 };
 
@@ -164,10 +195,7 @@ export function visaoDoAno(p: {
 
   const receitas = linhas("receita");
   const despesas = linhas("despesa");
-  const parcelas = [...parcelasPorCartao(p.lancamentos)].map(([id, porMes]) => ({
-    id,
-    valores: meses.map(({ mes }) => porMes.get(mes) ?? 0),
-  }));
+  const parcelas = parcelasPorCategoria(p.lancamentos, p.categorias, meses.map((m) => m.mes));
 
   const totalReceitas = receitas.reduce((t, l) => soma(t, l.valores), zeros());
   const totalDespesas = parcelas.reduce((t, l) => soma(t, l.valores), despesas.reduce((t, l) => soma(t, l.valores), zeros()));

@@ -122,6 +122,36 @@ describe("tela Mês", () => {
     assert.equal(new Set(v.grupos.map((g) => g.id)).size, v.grupos.length);
   });
 
+  it("parcelas agrupadas por categoria só para ver: total igual, sem entrar na categoria", () => {
+    const parc = (valor: number, categoria_id: string | null, compra: string) =>
+      l(valor, categoria_id, { compra_id: compra, parcela_numero: 2, parcela_total: 5 });
+    const v = visaoDoMes({
+      mes: "2027-01",
+      categorias,
+      orcado,
+      meta: 0,
+      lancamentos: [
+        parc(-10000, "mercado", "c1"),
+        parc(-30000, null, "c2"),
+        parc(-20000, "faxina", "c3"),
+        parc(-5000, "faxina", "c4"),
+        l(-7000, "faxina"),
+      ],
+    });
+    assert.deepEqual(
+      v.parcelas.porCategoria.map((g) => [g.id, g.total, g.itens.length]),
+      [
+        ["faxina", 25000, 2],
+        ["mercado", 10000, 1],
+        [null, 30000, 1], // sem categoria sempre por último
+      ],
+    );
+    assert.equal(v.parcelas.total, 65000);
+    // A categoria continua só com o gasto à vista: a parcela não conta duas vezes.
+    const faxina = v.grupos.find((g) => g.id === "casa")!.subs.find((s) => s.id === "faxina")!;
+    assert.equal(faxina.consumido, 7000);
+  });
+
   it("receita: previsto ou recebido, o maior; entrada sem categoria na conta conta como receita", () => {
     const v = visaoDoMes({
       mes: "2027-01",

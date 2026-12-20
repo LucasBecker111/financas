@@ -58,8 +58,12 @@ export type Parcela = {
   numero: number | null;
   total: number | null;
   cartao_id: string | null;
+  categoria_id: string | null;
   valor: number;
 };
+
+/** Parcelas do mês de uma categoria (id null = sem categoria). Só para ver: o total é o mesmo do bloco. */
+export type ParcelasDaCategoria = { id: string | null; nome: string; cor: string | null; total: number; itens: Parcela[] };
 
 export type VisaoDoMes = {
   receitas: number; // previstas (ou recebidas, se maior)
@@ -69,7 +73,7 @@ export type VisaoDoMes = {
   variaveis: BlocoGrupo[];
   /** Cada grupo com todas as subcategorias (fixas e variáveis juntas), para a tela. */
   grupos: BlocoGrupo[];
-  parcelas: { total: number; itens: Parcela[] };
+  parcelas: { total: number; itens: Parcela[]; porCategoria: ParcelasDaCategoria[] };
   semCategoria: number;
   livre: number; // receitas − aporte − fixos − limites variáveis − parcelas − sem categoria
   disponivel: number; // livre + soma das sobras variáveis
@@ -101,6 +105,7 @@ export function visaoDoMes(p: {
         numero: l.parcela_numero ?? null,
         total: l.parcela_total ?? null,
         cartao_id: l.cartao_id,
+        categoria_id: l.categoria_id && porId.has(l.categoria_id) ? l.categoria_id : null,
         valor: -v,
       });
       continue;
@@ -175,11 +180,33 @@ export function visaoDoMes(p: {
     fixos: { previsto: fixoPrevisto, consumido: fixoConsumido, comprometido: fixoComprometido, grupos: fixos },
     variaveis,
     grupos,
-    parcelas: { total: totalParcelas, itens: parcelas.sort((a, b) => b.valor - a.valor) },
+    parcelas: {
+      total: totalParcelas,
+      itens: parcelas.sort((a, b) => b.valor - a.valor),
+      porCategoria: parcelasPorCategoria(parcelas, porId),
+    },
     semCategoria,
     livre,
     disponivel,
   };
+}
+
+/** Agrupa as parcelas por categoria: maior valor primeiro, "Sem categoria" por último. */
+function parcelasPorCategoria(parcelas: Parcela[], porId: Map<string, Categoria>): ParcelasDaCategoria[] {
+  const grupos = new Map<string | null, ParcelasDaCategoria>();
+  for (const x of parcelas) {
+    const cat = x.categoria_id ? porId.get(x.categoria_id) : undefined;
+    const pai = cat?.grupo_id ? porId.get(cat.grupo_id) : undefined;
+    const chave = cat?.id ?? null;
+    let g = grupos.get(chave);
+    if (!g) {
+      g = { id: chave, nome: cat?.nome ?? "Sem categoria", cor: pai?.cor ?? cat?.cor ?? null, total: 0, itens: [] };
+      grupos.set(chave, g);
+    }
+    g.total += x.valor;
+    g.itens.push(x);
+  }
+  return [...grupos.values()].sort((a, b) => (a.id === null ? 1 : 0) - (b.id === null ? 1 : 0) || b.total - a.total);
 }
 
 /** Quanto ainda falta entrar e sair num mês em andamento (para o saldo previsto no fim do mês). */

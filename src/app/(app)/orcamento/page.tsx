@@ -61,7 +61,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
     />
   );
 
-  const carregado = await carregarDadosOrcamento(supabase, `${ano}-01`, `${ano}-12`).catch((e: Error) => e);
+  const carregado = await carregarDadosOrcamento(supabase, `${ano}-01`, `${ano}-12`, hoje()).catch((e: Error) => e);
   if (carregado instanceof Error) {
     return (
       <>
@@ -156,14 +156,8 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
                       valores={v.meses.map((_, i) => somaParcelas(v.parcelas, i))}
                       meses={v.meses}
                     />
-                    {v.parcelas.map((p) => (
-                      <Linha
-                        key={p.id}
-                        nome={carregado.nomeCartao.get(p.id) ?? "Outros"}
-                        valores={p.valores}
-                        meses={v.meses}
-                        forte
-                      />
+                    {v.parcelas.map((l) => (
+                      <Linhas key={l.id} linha={l} meses={v.meses} />
                     ))}
                   </>
                 )}
@@ -179,7 +173,8 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
         </div>
         <p className="px-1 text-xs text-muted-foreground">
           Regime de caixa: compras no cartão contam no mês do vencimento da fatura. Categorias mostram o gasto à vista;
-          parcelas de compras já feitas aparecem sozinhas no bloco dos cartões. Nos meses à frente vale o previsto, ou o
+          parcelas de compras já feitas (inclusive as previstas, que o banco ainda não lançou) ficam no bloco Parcelas
+          no cartão, pela categoria da compra. Nos meses à frente vale o previsto, ou o
           realizado quando já passou dele. Pagamentos de fatura, transferências e aportes ficam de fora.
         </p>
       </div>

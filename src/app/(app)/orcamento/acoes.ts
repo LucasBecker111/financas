@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { exigirUsuario, voltar } from "@/lib/supabase/acesso";
 import { lerValor } from "@/lib/dinheiro";
-import { ehMes, somarMeses } from "@/lib/datas";
+import { ehMes, hoje, somarMeses } from "@/lib/datas";
 import { COLUNAS_CATEGORIA, folhas, type Categoria } from "@/lib/categorias";
 import { carregarDadosOrcamento } from "@/lib/orcamento-dados";
 import { mediaRecente, realizadoAVista } from "@/lib/orcamento";
@@ -110,7 +110,7 @@ export async function copiarMesAnterior(mes: string) {
 export async function sugerirPeloHistorico(mes: string) {
   const { supabase, user } = await exigirUsuario();
   if (!ehMes(mes)) voltar("/orcamento", { erro: "Mês inválido." });
-  const dados = await carregarDadosOrcamento(supabase, somarMeses(mes, -6), mes).catch((e: Error) =>
+  const dados = await carregarDadosOrcamento(supabase, somarMeses(mes, -6), mes, hoje()).catch((e: Error) =>
     voltar(pagina(mes), { erro: `Não consegui ler o histórico: ${e.message}` }),
   );
   const tipoDe = new Map(dados.categorias.map((c) => [c.id, c.tipo]));

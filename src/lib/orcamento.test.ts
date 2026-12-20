@@ -61,7 +61,7 @@ describe("orçamento", () => {
     assert.equal(mediaRecente(real, "mercado", "2026-12", null), 0);
   });
 
-  it("visão do ano: categorias, parcelas por cartão à parte, saldo e acumulado", () => {
+  it("visão do ano: categorias, parcelas por categoria à parte, saldo e acumulado", () => {
     const v = visaoDoAno({
       ano: 2027,
       mesAtual: "2027-02",
@@ -73,6 +73,7 @@ describe("orçamento", () => {
         l("2027-02", -20000, "mercado"),
         l("2027-01", -100000, null, { compra_id: "c1", cartao_id: "caixa" }),
         l("2027-03", -100000, null, { compra_id: "c1", cartao_id: "caixa" }),
+        l("2027-01", -30000, "mercado", { compra_id: "c2", cartao_id: "caixa" }),
       ],
       orcamentos: [
         { categoria_id: "cdv", mes: "2027-02-01", valor_centavos: 2545600 },
@@ -87,11 +88,18 @@ describe("orçamento", () => {
     const casa = v.despesas.find((d) => d.id === "casa")!;
     assert.deepEqual(casa.valores.slice(0, 3), [480000, 50000, 420000]);
     assert.deepEqual(casa.subs.map((s) => s.nome), ["Aluguel", "Mercado"]);
-    assert.deepEqual(v.parcelas, [{ id: "caixa", valores: [100000, 0, 100000, 0, 0, 0, 0, 0, 0, 0, 0, 0] }]);
+    // Parcelas por grupo → subcategoria da compra; sem categoria por último; não entram em Casa.
+    assert.deepEqual(
+      v.parcelas.map((p) => [p.id, p.valores.slice(0, 4), p.subs.map((s) => [s.id, s.valores.slice(0, 4)])]),
+      [
+        ["casa", [30000, 0, 0, 0], [["mercado", [30000, 0, 0, 0]]]],
+        [SEM_DESPESA, [100000, 0, 100000, 0], []],
+      ],
+    );
 
     assert.deepEqual(v.totais.receitas.slice(0, 4), [2545600, 2545600, 2545600, 0]);
-    assert.deepEqual(v.totais.despesas.slice(0, 4), [580000, 50000, 520000, 0]);
-    assert.deepEqual(v.totais.saldo.slice(0, 3), [1965600, 2495600, 2025600]);
-    assert.equal(v.totais.acumulado[2], 1965600 + 2495600 + 2025600);
+    assert.deepEqual(v.totais.despesas.slice(0, 4), [610000, 50000, 520000, 0]);
+    assert.deepEqual(v.totais.saldo.slice(0, 3), [1935600, 2495600, 2025600]);
+    assert.equal(v.totais.acumulado[2], 1935600 + 2495600 + 2025600);
   });
 });
