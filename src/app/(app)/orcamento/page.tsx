@@ -13,6 +13,7 @@ import { AvisoConfig } from "../../aviso-config";
 import { Cabecalho, Mensagens } from "@/components/comum";
 import { cn } from "@/lib/utils";
 import { Abas } from "./abas";
+import { GruposRecolhiveis, LinhaDoGrupo, Seta } from "./grupos-recolhiveis";
 import { mesPadrao } from "@/lib/mes";
 
 export default function Pagina(props: PageProps<"/orcamento">) {
@@ -74,6 +75,14 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
   // Em andamento: do mês atual até o da tela Mês (a fatura dele já está correndo).
   const v = visaoDoAno({ ano, mesAtual, mesAte: mesPadrao(hoje()), ...carregado });
   const somaAno = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
+  // Grupos que dá para abrir (têm subcategoria com valor), com o bloco no id: o mesmo grupo aparece em despesas e parcelas.
+  const idsComSubs = (
+    [
+      ["r", v.receitas],
+      ["d", v.despesas],
+      ["p", v.parcelas],
+    ] as const
+  ).flatMap(([pre, ls]) => ls.filter((l) => subsComValor(l).length).map((l) => `${pre}:${l.id}`));
   const receitasAno = somaAno(v.totais.receitas);
   const despesasAno = somaAno(v.totais.despesas);
   const economia = v.totais.acumulado[11];
@@ -122,6 +131,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
         )}
 
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+          <GruposRecolhiveis ids={idsComSubs}>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[1100px] border-separate border-spacing-0 text-xs tabular-nums">
               <thead>
@@ -145,11 +155,11 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
               <tbody>
                 <Secao titulo="Receitas" valores={v.totais.receitas} meses={v.meses} cor="text-emerald-600 dark:text-emerald-400" />
                 {v.receitas.map((l) => (
-                  <Linhas key={l.id} linha={l} meses={v.meses} />
+                  <Linhas key={l.id} linha={l} meses={v.meses} prefixo="r" />
                 ))}
                 <Secao titulo="Despesas" valores={v.totais.despesas.map((t, i) => t - somaParcelas(v.parcelas, i))} meses={v.meses} />
                 {v.despesas.map((l) => (
-                  <Linhas key={l.id} linha={l} meses={v.meses} />
+                  <Linhas key={l.id} linha={l} meses={v.meses} prefixo="d" />
                 ))}
                 {v.parcelas.length > 0 && (
                   <>
@@ -159,7 +169,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
                       meses={v.meses}
                     />
                     {v.parcelas.map((l) => (
-                      <Linhas key={l.id} linha={l} meses={v.meses} />
+                      <Linhas key={l.id} linha={l} meses={v.meses} prefixo="p" />
                     ))}
                   </>
                 )}
@@ -172,6 +182,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
               </tfoot>
             </table>
           </div>
+          </GruposRecolhiveis>
         </div>
         <p className="px-1 text-xs text-muted-foreground">
           Regime de caixa: compras no cartão contam no mês do vencimento da fatura. Categorias mostram o gasto à vista;
@@ -229,13 +240,16 @@ function Secao({ titulo, valores, meses, cor }: { titulo: string; valores: numbe
   );
 }
 
-function Linhas({ linha, meses }: { linha: LinhaAno; meses: Meses }) {
-  const subs = linha.subs.filter((s) => s.valores.some((x) => x !== 0));
+const subsComValor = (l: LinhaAno) => l.subs.filter((s) => s.valores.some((x) => x !== 0));
+
+function Linhas({ linha, meses, prefixo }: { linha: LinhaAno; meses: Meses; prefixo: string }) {
+  const subs = subsComValor(linha);
+  const grupo = subs.length ? `${prefixo}:${linha.id}` : null;
   return (
     <>
-      <Linha nome={linha.nome} cor={linha.cor} valores={linha.valores} meses={meses} forte />
+      <Linha nome={linha.nome} cor={linha.cor} valores={linha.valores} meses={meses} forte abre={grupo} />
       {subs.map((s) => (
-        <Linha key={s.id} nome={s.nome} valores={s.valores} andamento={s.andamento} meses={meses} recuo />
+        <Linha key={s.id} nome={s.nome} valores={s.valores} andamento={s.andamento} meses={meses} recuo grupo={grupo} />
       ))}
     </>
   );
@@ -249,6 +263,8 @@ function Linha({
   meses,
   forte,
   recuo,
+  abre,
+  grupo,
 }: {
   nome: string;
   cor?: string | null;
@@ -257,13 +273,18 @@ function Linha({
   meses: Meses;
   forte?: boolean;
   recuo?: boolean;
+  /** Linha de grupo que abre/fecha (id do grupo no bloco). */
+  abre?: string | null;
+  /** Subcategoria: some quando o grupo está fechado. */
+  grupo?: string | null;
 }) {
-  return (
-    <tr className="group hover:bg-muted/40">
+  const celulas = (
+    <>
       <td className={cn("sticky start-0 z-10 border-b border-border/60 bg-card px-4 py-1.5 group-hover:bg-muted", recuo && "ps-9")}>
         <span className={cn("flex items-center gap-2 truncate", forte ? "font-semibold" : "text-muted-foreground")}>
           {forte && <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: cor ?? "var(--border)" }} />}
           {nome}
+          {abre && <Seta id={abre} />}
         </span>
       </td>
       {valores.map((x, i) => (
@@ -282,6 +303,18 @@ function Linha({
       <td className={cn("border-b border-border/60 px-4 py-1.5 text-end", forte ? "font-semibold" : "text-muted-foreground")}>
         {curto(valores.reduce((s, x) => s + x, 0))}
       </td>
+    </>
+  );
+  if (forte) {
+    return (
+      <LinhaDoGrupo id={abre ?? null} className="group hover:bg-muted/40">
+        {celulas}
+      </LinhaDoGrupo>
+    );
+  }
+  return (
+    <tr className="group hover:bg-muted/40" data-grupo={grupo ?? undefined}>
+      {celulas}
     </tr>
   );
 }
