@@ -47,6 +47,54 @@ export function arvore(categorias: Categoria[]): Grupo[] {
   return lista;
 }
 
+/** Irmãs de uma categoria (mesmo grupo e mesmo tipo), na ordem da tela. */
+export function irmas(categorias: Categoria[], c: Pick<Categoria, "tipo" | "grupo_id">): Categoria[] {
+  return categorias.filter((x) => x.tipo === c.tipo && (x.grupo_id ?? null) === (c.grupo_id ?? null)).sort(porOrdemENome);
+}
+
+/**
+ * Sobe (-1) ou desce (+1) uma categoria entre as irmãs. Devolve as novas ordens (0, 1, 2…)
+ * só das que mudaram; vazio se já está na ponta.
+ */
+export function reordenar(categorias: Categoria[], id: string, direcao: -1 | 1): { id: string; ordem: number }[] {
+  const c = categorias.find((x) => x.id === id);
+  if (!c) return [];
+  const lista = irmas(categorias, c);
+  const i = lista.findIndex((x) => x.id === id);
+  const j = i + direcao;
+  if (j < 0 || j >= lista.length) return [];
+  [lista[i], lista[j]] = [lista[j], lista[i]];
+  return lista.map((x, ordem) => ({ id: x.id, ordem, antes: x.ordem })).filter((x) => x.ordem !== x.antes).map(({ id, ordem }) => ({ id, ordem }));
+}
+
+/**
+ * Leva uma categoria para outro grupo (`destino` = id do grupo) ou a transforma em grupo
+ * (`destino` = null). Entra no fim da lista do destino. Só dois níveis: grupo com
+ * subcategorias não vira subcategoria; e o destino precisa ser do mesmo tipo.
+ */
+export function moverPara(
+  categorias: Categoria[],
+  id: string,
+  destino: string | null,
+): { erro: string } | { grupo_id: string | null; ordem: number; cor?: string } {
+  const c = categorias.find((x) => x.id === id);
+  if (!c) return { erro: "Categoria não encontrada." };
+  if ((c.grupo_id ?? null) === destino) return { erro: "A categoria já está aí." };
+  if (destino === null) {
+    const grupos = categorias.filter((x) => !x.grupo_id);
+    // Cor que nenhum grupo usa; se todas já estão em uso, segue a sequência.
+    const usadas = new Set(grupos.map((g) => g.cor?.toLowerCase()));
+    const cor = CORES_GRUPO.find((x) => !usadas.has(x)) ?? corDoGrupo(grupos.length);
+    return { grupo_id: null, ordem: irmas(categorias, { tipo: c.tipo, grupo_id: null }).length, cor };
+  }
+  const g = categorias.find((x) => x.id === destino);
+  if (!g || g.grupo_id) return { erro: "Escolha um grupo." };
+  if (g.id === c.id) return { erro: "Uma categoria não pode ficar dentro dela mesma." };
+  if (g.tipo !== c.tipo) return { erro: "Despesa só vai para grupo de despesa, e receita para grupo de receita." };
+  if (categorias.some((x) => x.grupo_id === c.id)) return { erro: `"${c.nome}" tem subcategorias: mova ou apague antes.` };
+  return { grupo_id: g.id, ordem: irmas(categorias, { tipo: c.tipo, grupo_id: g.id }).length };
+}
+
 /** Nome para mostrar: "Grupo › Subcategoria" (ou só o grupo). */
 export function nomeCompleto(c: Pick<Categoria, "nome" | "grupo_id">, porId: Map<string, Pick<Categoria, "nome">>): string {
   const grupo = c.grupo_id ? porId.get(c.grupo_id) : undefined;

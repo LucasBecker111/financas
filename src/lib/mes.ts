@@ -7,8 +7,9 @@
 // É igual à soma das sobras das categorias variáveis (limite − consumido) mais o
 // "Livre" (o que não foi orçado). Regime de caixa: tudo pelo `mes_caixa`
 // (compra no cartão conta no mês do vencimento da fatura). Pagamento de fatura e
-// transferência ficam fora (contaNoResultado). Parcelas (compra_id) ficam só no
-// bloco Parcelas, mesmo com categoria.
+// transferência ficam fora (contaNoResultado). Parcelas (compra_id) ficam no bloco
+// Parcelas; a de categoria de despesa com orçamento no mês gasta esse orçamento
+// (soma na categoria) e no bloco aparece marcada "no orçamento", sem somar de novo.
 import { contaNoResultado } from "./lancamentos.ts";
 import { arvore, folhas, type Categoria } from "./categorias.ts";
 import { somarMeses } from "./datas.ts";
@@ -60,10 +61,19 @@ export type Parcela = {
   cartao_id: string | null;
   categoria_id: string | null;
   valor: number;
+  /** Já conta no orçamento da categoria (não soma no total do bloco). */
+  noOrcamento?: boolean;
 };
 
-/** Parcelas do mês de uma categoria (id null = sem categoria). Só para ver: o total é o mesmo do bloco. */
-export type ParcelasDaCategoria = { id: string | null; nome: string; cor: string | null; total: number; itens: Parcela[] };
+/** Parcelas do mês de uma categoria (id null = sem categoria). `noOrcamento`: já contam no orçamento dela. */
+export type ParcelasDaCategoria = {
+  id: string | null;
+  nome: string;
+  cor: string | null;
+  total: number;
+  itens: Parcela[];
+  noOrcamento: boolean;
+};
 
 export type VisaoDoMes = {
   receitas: number; // previstas (ou recebidas, se maior)
@@ -73,7 +83,8 @@ export type VisaoDoMes = {
   variaveis: BlocoGrupo[];
   /** Cada grupo com todas as subcategorias (fixas e variáveis juntas), para a tela. */
   grupos: BlocoGrupo[];
-  parcelas: { total: number; itens: Parcela[]; porCategoria: ParcelasDaCategoria[] };
+  /** total = o que soma (fora dos orçamentos); noOrcamento = parcelas que já contam nas categorias. */
+  parcelas: { total: number; noOrcamento: number; itens: Parcela[]; porCategoria: ParcelasDaCategoria[] };
   semCategoria: number;
   livre: number; // receitas − aporte − fixos − limites variáveis − parcelas − sem categoria
   disponivel: number; // livre + soma das sobras variáveis
@@ -98,19 +109,22 @@ export function visaoDoMes(p: {
 
   for (const l of doMes) {
     const v = Number(l.valor_centavos);
+    const cat = l.categoria_id ? porId.get(l.categoria_id) : undefined;
     if (l.compra_id) {
+      const noOrcamento = cat?.tipo === "despesa" && (p.orcado.get(cat.id) ?? 0) > 0;
       parcelas.push({
         id: l.id ?? `${l.compra_id}-${l.parcela_numero}`,
         descricao: l.descricao ?? "Parcela",
         numero: l.parcela_numero ?? null,
         total: l.parcela_total ?? null,
         cartao_id: l.cartao_id,
-        categoria_id: l.categoria_id && porId.has(l.categoria_id) ? l.categoria_id : null,
+        categoria_id: cat ? cat.id : null,
         valor: -v,
+        ...(noOrcamento ? { noOrcamento: true } : {}),
       });
-      continue;
+      if (!noOrcamento) continue;
+      // Categoria com orçamento no mês: a parcela gasta esse orçamento (cai no consumo abaixo).
     }
-    const cat = l.categoria_id ? porId.get(l.categoria_id) : undefined;
     if (!cat) {
       if (v > 0 && !l.cartao_id) receitasReal += v; // entrada na conta sem categoria
       else semCategoria -= v; // gasto sem categoria (estorno no cartão abate)
@@ -169,7 +183,7 @@ export function visaoDoMes(p: {
   const fixoConsumido = somaDe(fixos, (g) => g.consumido);
   const fixoComprometido = somaDe(fixos, (g) => somaDe(g.subs, (s) => Math.max(s.previsto, s.consumido)));
   const limites = somaDe(variaveis, (g) => g.previsto);
-  const totalParcelas = somaDe(parcelas, (x) => x.valor);
+  const totalParcelas = somaDe(parcelas, (x) => (x.noOrcamento ? 0 : x.valor));
   const livre = receitas - p.meta - fixoComprometido - limites - totalParcelas - semCategoria;
   const disponivel = livre + somaDe(variaveis, (g) => g.sobra);
 
@@ -182,6 +196,7 @@ export function visaoDoMes(p: {
     grupos,
     parcelas: {
       total: totalParcelas,
+      noOrcamento: somaDe(parcelas, (x) => (x.noOrcamento ? x.valor : 0)),
       itens: parcelas.sort((a, b) => b.valor - a.valor),
       porCategoria: parcelasPorCategoria(parcelas, porId),
     },
@@ -200,13 +215,47 @@ function parcelasPorCategoria(parcelas: Parcela[], porId: Map<string, Categoria>
     const chave = cat?.id ?? null;
     let g = grupos.get(chave);
     if (!g) {
-      g = { id: chave, nome: cat?.nome ?? "Sem categoria", cor: pai?.cor ?? cat?.cor ?? null, total: 0, itens: [] };
+      g = { id: chave, nome: cat?.nome ?? "Sem categoria", cor: pai?.cor ?? cat?.cor ?? null, total: 0, itens: [], noOrcamento: !!x.noOrcamento };
       grupos.set(chave, g);
     }
     g.total += x.valor;
     g.itens.push(x);
   }
-  return [...grupos.values()].sort((a, b) => (a.id === null ? 1 : 0) - (b.id === null ? 1 : 0) || b.total - a.total);
+  // Fora do orçamento primeiro (maior valor antes); depois as que já estão nos orçamentos; "Sem categoria" por último.
+  const peso = (g: ParcelasDaCategoria) => (g.id === null ? 2 : g.noOrcamento ? 1 : 0);
+  return [...grupos.values()].sort((a, b) => peso(a) - peso(b) || b.total - a.total);
+}
+
+/**
+ * Para onde vai a receita do mês (barra do destaque). Fecha a conta:
+ *   gasto + fixos a pagar + aporte + ainda posso gastar = receitas
+ * e "ainda posso gastar" = sobra das variáveis + livre. Se o mês passou da receita,
+ * `passou` > 0 e "ainda posso gastar" é zero.
+ */
+export function composicaoDoMes(v: VisaoDoMes) {
+  const limites = somaDe(v.variaveis, (g) => g.previsto);
+  const gasto = v.fixos.consumido + somaDe(v.variaveis, (g) => g.consumido) + v.parcelas.total + v.semCategoria;
+  const fixosAPagar = v.fixos.comprometido - v.fixos.consumido;
+  const sobraVariaveis = somaDe(v.variaveis, (g) => g.sobra);
+  return {
+    receitas: v.receitas,
+    gasto,
+    fixosAPagar,
+    aporte: v.aporte,
+    aindaPossoGastar: Math.max(0, v.disponivel),
+    sobraVariaveis,
+    livre: v.livre,
+    passou: Math.max(0, -v.disponivel),
+    /** Peças do "Livre": receitas − aporte − fixos − limites das variáveis − parcelas − sem categoria. */
+    contaDoLivre: {
+      receitas: v.receitas,
+      aporte: v.aporte,
+      fixos: v.fixos.comprometido,
+      limites,
+      parcelas: v.parcelas.total,
+      semCategoria: v.semCategoria,
+    },
+  };
 }
 
 /** Quanto ainda falta entrar e sair num mês em andamento (para o saldo previsto no fim do mês). */

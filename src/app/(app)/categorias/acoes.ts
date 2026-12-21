@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { exigirUsuario, voltar } from "@/lib/supabase/acesso";
-import { COLUNAS_CATEGORIA, corDoGrupo, lerLote, type Categoria, type TipoCategoria } from "@/lib/categorias";
+import { COLUNAS_CATEGORIA, corDoGrupo, lerLote, moverPara, reordenar, type Categoria, type TipoCategoria } from "@/lib/categorias";
 
 const PAGINA = "/categorias";
 
@@ -111,4 +111,40 @@ export async function removerCategoria(id: string) {
   if (error) voltar(PAGINA, { erro: mensagemDeErro(error.message) });
   revalidatePath("/", "layout");
   voltar(PAGINA, { ok: data?.length ? `Categoria "${data[0].nome}" removida.` : "Categoria já tinha sido removida." });
+}
+
+/** Só aceita voltar para uma tela do próprio app. */
+const destinoSeguro = (volta: string) => (volta.startsWith("/") && !volta.startsWith("//") ? volta : PAGINA);
+
+async function lerCategorias(volta: string) {
+  const { supabase } = await exigirUsuario();
+  const { data, error } = await supabase.from("categorias").select(COLUNAS_CATEGORIA);
+  if (error) voltar(volta, { erro: mensagemDeErro(error.message) });
+  return { supabase, categorias: (data ?? []) as Categoria[] };
+}
+
+/** Sobe (-1) ou desce (+1) a categoria entre as irmãs. A ordem vale no app inteiro. */
+export async function subirOuDescer(id: string, direcao: -1 | 1, volta: string) {
+  const destino = destinoSeguro(volta);
+  const { supabase, categorias } = await lerCategorias(destino);
+  for (const { id: alvo, ordem } of reordenar(categorias, id, direcao === -1 ? -1 : 1)) {
+    const { error } = await supabase.from("categorias").update({ ordem }).eq("id", alvo);
+    if (error) voltar(destino, { erro: mensagemDeErro(error.message) });
+  }
+  revalidatePath("/", "layout");
+  voltar(destino);
+}
+
+/** Leva a categoria para outro grupo (campo "destino") ou a transforma em grupo (destino vazio). */
+export async function moverParaGrupo(id: string, volta: string, f: FormData) {
+  const destino = destinoSeguro(volta);
+  const { supabase, categorias } = await lerCategorias(destino);
+  const r = moverPara(categorias, id, texto(f, "destino") || null);
+  if ("erro" in r) voltar(destino, { erro: r.erro });
+  const { error } = await supabase.from("categorias").update(r).eq("id", id);
+  if (error) voltar(destino, { erro: mensagemDeErro(error.message) });
+  const nome = categorias.find((c) => c.id === id)?.nome ?? "Categoria";
+  const grupo = r.grupo_id ? categorias.find((c) => c.id === r.grupo_id)?.nome : null;
+  revalidatePath("/", "layout");
+  voltar(destino, { ok: grupo ? `"${nome}" agora está em ${grupo}.` : `"${nome}" agora é um grupo.` });
 }

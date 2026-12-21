@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import type { Categoria } from "./categorias.ts";
 import {
   mediaRecente,
+  parcelasNosOrcamentos,
+  parcelasQueSomam,
   realizadoAVista,
   SEM_DESPESA,
   situacaoDoMes,
@@ -101,6 +103,30 @@ describe("orçamento", () => {
     assert.deepEqual(v.totais.despesas.slice(0, 4), [610000, 50000, 520000, 0]);
     assert.deepEqual(v.totais.saldo.slice(0, 3), [1935600, 2495600, 2025600]);
     assert.equal(v.totais.acumulado[2], 1935600 + 2495600 + 2025600);
+  });
+  it("parcela de categoria com orçamento no mês gasta o orçamento e não soma de novo no bloco", () => {
+    const v = visaoDoAno({
+      ano: 2027,
+      mesAtual: "2027-01",
+      categorias,
+      lancamentos: [
+        l("2027-01", -33800, "mercado", { compra_id: "aula", cartao_id: "caixa" }),
+        l("2027-01", -19900, "mercado", { compra_id: "raquete", cartao_id: "caixa" }),
+        l("2027-02", -33800, "mercado", { compra_id: "aula", cartao_id: "caixa" }), // fevereiro sem orçamento
+      ],
+      orcamentos: [{ categoria_id: "mercado", mes: "2027-01-01", valor_centavos: 33800 }],
+    });
+    const mercado = v.despesas.find((d) => d.id === "casa")!.subs.find((s) => s.id === "mercado")!;
+    assert.deepEqual(mercado.valores.slice(0, 2), [53700, 0]); // janeiro: as duas parcelas no orçamento
+    assert.deepEqual(mercado.andamento?.[0], { real: 53700, previsto: 33800 });
+    // No bloco Parcelas elas continuam aparecendo, marcadas como já no orçamento.
+    const casa = v.parcelas.find((p) => p.id === "casa")!;
+    assert.deepEqual(casa.valores.slice(0, 2), [53700, 33800]);
+    assert.deepEqual(casa.noOrcamento?.slice(0, 2), [53700, 0]);
+    assert.deepEqual([parcelasQueSomam(v.parcelas, 0), parcelasNosOrcamentos(v.parcelas, 0)], [0, 53700]);
+    assert.deepEqual([parcelasQueSomam(v.parcelas, 1), parcelasNosOrcamentos(v.parcelas, 1)], [33800, 0]);
+    // Total: cada parcela uma vez.
+    assert.deepEqual(v.totais.despesas.slice(0, 2), [53700, 33800]);
   });
   it("meses em andamento: do mês atual até o da tela Mês; variável guarda realizado e previsto", () => {
     const v = visaoDoAno({

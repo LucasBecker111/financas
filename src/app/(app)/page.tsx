@@ -2,19 +2,20 @@
 // e o compilado por categoria. Regras e contas em src/lib/mes.ts (com testes).
 import { Suspense } from "react";
 import Link from "next/link";
-import { ChevronDownIcon, CreditCardIcon, LockIcon, TagIcon, WalletIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, CreditCardIcon, LockIcon, TagIcon, WalletIcon } from "lucide-react";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { exigirUsuario } from "@/lib/supabase/acesso";
 import { ehMes, hoje, saudacao, somarMeses } from "@/lib/datas";
 import { formatarReais } from "@/lib/dinheiro";
 import { buscarTudo } from "@/lib/contas";
-import { COLUNAS_CATEGORIA, type Categoria } from "@/lib/categorias";
+import { arvore, COLUNAS_CATEGORIA, type Categoria } from "@/lib/categorias";
 import { orcadoPorMes, type Orc } from "@/lib/orcamento";
-import { mesPadrao, visaoDoMes, type BlocoGrupo, type LancMes, type LinhaCategoria } from "@/lib/mes";
+import { composicaoDoMes, mesPadrao, visaoDoMes, type BlocoGrupo, type LancMes, type LinhaCategoria } from "@/lib/mes";
+import { moverParaGrupo, subirOuDescer } from "./categorias/acoes";
 import { faturaDaCompra } from "@/lib/fatura";
 import { parcelasPrevistas, type ParcelaConhecida } from "@/lib/parcelas-previstas";
 import { AvisoConfig } from "../aviso-config";
-import { Cabecalho, Mensagens, SeletorDeMes, tituloDoMes } from "@/components/comum";
+import { Cabecalho, Mensagens, SeletorDeMes, botaoSecundario, tituloDoMes } from "@/components/comum";
 import { cn } from "@/lib/utils";
 
 export default function Mes(props: PageProps<"/">) {
@@ -110,6 +111,8 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
   const semPlano = v.receitas === 0 && v.aporte === 0 && v.fixos.previsto === 0 && v.variaveis.every((g) => g.previsto === 0);
   const negativo = v.disponivel < 0;
   const configurar = `/orcamento/mes?mes=${mes}`;
+  const organizando = sp.organizar === "1";
+  const comp = composicaoDoMes(v);
 
   return (
     <>
@@ -133,6 +136,7 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
             {negativo ? "−" : ""}
             {formatarReais(Math.abs(v.disponivel))}
           </p>
+          {!semPlano && <Composicao c={comp} />}
         </section>
 
         {semPlano && (
@@ -147,12 +151,26 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
         {/* Compilado por categoria */}
         <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
           <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
-            <p className="font-semibold">Por categoria</p>
-            <Link href={configurar} className="text-xs font-medium text-primary hover:underline">
-              Ajustar orçamento
-            </Link>
+            <p className="font-semibold">{organizando ? "Organizar categorias" : "Por categoria"}</p>
+            <span className="flex items-center gap-4">
+              {!organizando && (
+                <Link href={configurar} className="text-xs font-medium text-primary hover:underline">
+                  Ajustar orçamento
+                </Link>
+              )}
+              <Link
+                href={organizando ? `/?mes=${mes}` : `/?mes=${mes}&organizar=1`}
+                className={organizando ? botaoSecundario : "text-xs font-medium text-primary hover:underline"}
+              >
+                {organizando ? "Concluir" : "Organizar"}
+              </Link>
+            </span>
           </div>
 
+          {organizando ? (
+            <Organizar categorias={categorias} volta={`/?mes=${mes}&organizar=1`} />
+          ) : (
+          <>
           {/* Fixo/variável é só classificação: cada subcategoria fica no seu grupo. */}
           {v.grupos.map((g) => (
             <Grupo key={g.id} grupo={g} />
@@ -163,9 +181,12 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
               icone={<CreditCardIcon className="size-4" />}
               titulo="Parcelas"
               direita={formatarReais(v.parcelas.total)}
-              rodape={`${v.parcelas.itens.length} ${v.parcelas.itens.length === 1 ? "parcela" : "parcelas"} nas faturas`}
+              rodape={
+                `${v.parcelas.itens.length} ${v.parcelas.itens.length === 1 ? "parcela" : "parcelas"} nas faturas` +
+                (v.parcelas.noOrcamento ? ` · ${formatarReais(v.parcelas.noOrcamento)} já nos orçamentos das categorias` : "")
+              }
             >
-              {/* Por categoria só para ver: cada parcela conta uma vez, aqui no bloco. */}
+              {/* Cada parcela conta uma vez: aqui no bloco ou, se a categoria tem orçamento no mês, no orçamento dela. */}
               {v.parcelas.porCategoria.map((g) => (
                 <li key={g.id ?? "sem"}>
                   <details className="group/cat">
@@ -178,9 +199,16 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
                         <span className={`block truncate ${g.id ? "" : "text-amber-600"}`}>{g.nome}</span>
                         <span className="block text-xs text-muted-foreground">
                           {g.itens.length} {g.itens.length === 1 ? "parcela" : "parcelas"}
+                          {g.noOrcamento && " · no orçamento da categoria"}
                         </span>
                       </span>
-                      <span className="font-medium tabular-nums">{formatarReais(g.total)}</span>
+                      {g.noOrcamento ? (
+                        <span className="tabular-nums text-muted-foreground/70" title="Já conta no orçamento da categoria (não soma aqui)">
+                          ({formatarReais(g.total)})
+                        </span>
+                      ) : (
+                        <span className="font-medium tabular-nums">{formatarReais(g.total)}</span>
+                      )}
                       <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open/cat:rotate-180" />
                     </summary>
                     <ul className="pb-1">
@@ -218,16 +246,22 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
             </div>
           )}
 
-          <div className="flex items-center gap-3 border-t border-border bg-muted/30 px-5 py-3.5">
-            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
-              <WalletIcon className="size-4" />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-semibold">Livre (sem orçamento)</span>
-              <span className="block text-xs text-muted-foreground">O que sobra fora dos limites das categorias</span>
-            </span>
-            <span className={cn("text-sm font-bold tabular-nums", v.livre < 0 && "text-rose-500")}>{formatarReais(v.livre)}</span>
-          </div>
+          <details className="group border-t border-border bg-muted/30">
+            <summary className="flex cursor-pointer list-none items-center gap-3 px-5 py-3.5 transition-colors hover:bg-muted/50 [&::-webkit-details-marker]:hidden">
+              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                <WalletIcon className="size-4" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold">Livre (sem orçamento)</span>
+                <span className="block text-xs text-muted-foreground">O que sobra fora dos limites das categorias · ver a conta</span>
+              </span>
+              <span className={cn("text-sm font-bold tabular-nums", v.livre < 0 && "text-rose-500")}>{formatarReais(v.livre)}</span>
+              <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
+            </summary>
+            <ContaDoLivre c={comp} mes={mes} configurar={configurar} />
+          </details>
+          </>
+          )}
         </section>
       </div>
     </>
@@ -361,5 +395,180 @@ function Bloco({
       </summary>
       <ul className="border-t border-border/60 bg-muted/20 pb-1">{children}</ul>
     </details>
+  );
+}
+
+type Comp = ReturnType<typeof composicaoDoMes>;
+
+/** Barra do destaque: para onde vai a receita do mês. As partes somam a receita (ou passam dela). */
+function Composicao({ c }: { c: Comp }) {
+  const partes = [
+    { nome: "Já gasto", valor: c.gasto, cor: "bg-white" },
+    { nome: "Fixos a pagar", valor: c.fixosAPagar, cor: "bg-white/60" },
+    { nome: "Aporte", valor: c.aporte, cor: "bg-emerald-300" },
+    // "Ainda posso gastar" dividido em sobra das variáveis e livre, quando os dois são positivos.
+    ...(c.sobraVariaveis >= 0 && c.livre >= 0
+      ? [
+          { nome: "Sobra das variáveis", valor: c.sobraVariaveis, cor: "bg-white/35" },
+          { nome: "Livre", valor: c.livre, cor: "bg-white/20" },
+        ]
+      : [{ nome: "Ainda posso gastar", valor: c.aindaPossoGastar, cor: "bg-white/25" }]),
+  ].filter((p) => p.valor > 0);
+  const escala = Math.max(c.receitas, c.gasto + c.fixosAPagar + c.aporte);
+  if (escala <= 0) return null;
+  const pct = (x: number) => `${(x / escala) * 100}%`;
+  return (
+    <div className="mt-6">
+      <div className="relative">
+        <div className="flex h-3 gap-0.5 overflow-hidden rounded-full bg-white/10" role="img" aria-label="Para onde vai a receita do mês">
+          {partes.map((p) => (
+            <span key={p.nome} className={cn("h-full first:rounded-s-full last:rounded-e-full", p.cor)} style={{ width: pct(p.valor) }} title={`${p.nome}: ${formatarReais(p.valor)}`} />
+          ))}
+        </div>
+        {c.passou > 0 && (
+          // Marca da receita: o que fica à direita dela passou do que entra.
+          <span className="absolute -top-1 -bottom-1 w-0.5 rounded bg-white" style={{ left: pct(c.receitas) }} title="Receita do mês" />
+        )}
+      </div>
+      <dl className="mt-3 grid grid-cols-2 gap-x-5 gap-y-2 text-xs sm:grid-cols-3 lg:grid-cols-6">
+        <div>
+          <dt className="text-white/70">Receita</dt>
+          <dd className="font-semibold tabular-nums">{formatarReais(c.receitas)}</dd>
+        </div>
+        {partes.map((p) => (
+          <div key={p.nome}>
+            <dt className="flex items-center gap-1.5 text-white/70">
+              <span className={cn("size-2 shrink-0 rounded-full", p.cor)} />
+              {p.nome}
+            </dt>
+            <dd className="font-semibold tabular-nums">{formatarReais(p.valor)}</dd>
+          </div>
+        ))}
+        {c.passou > 0 && (
+          <div>
+            <dt className="text-white/70">Passou da receita</dt>
+            <dd className="font-semibold tabular-nums">{formatarReais(c.passou)}</dd>
+          </div>
+        )}
+      </dl>
+    </div>
+  );
+}
+
+/** A conta do "Livre", linha a linha. */
+function ContaDoLivre({ c, mes, configurar }: { c: Comp; mes: string; configurar: string }) {
+  const k = c.contaDoLivre;
+  // A primeira linha soma; as outras saem dela.
+  const linhas: [string, number][] = [
+    ["Receitas previstas (ou recebidas, se maior)", k.receitas],
+    [`Aporte (meta de ${tituloDoMes(mes).toLowerCase()})`, k.aporte],
+    ["Fixos (previsto ou gasto, o maior)", k.fixos],
+    ["Orçado nas variáveis (limites)", k.limites],
+    ["Parcelas fora dos orçamentos", k.parcelas],
+    ["Gastos sem categoria", k.semCategoria],
+  ];
+  return (
+    <div className="border-t border-border/60 px-5 py-3 ps-[4.25rem] text-sm">
+      <dl className="space-y-1.5">
+        {linhas.map(([nome, valor], i) => (
+          <div key={nome} className="flex items-baseline justify-between gap-3">
+            <dt className="text-muted-foreground">
+              {i ? "− " : ""}
+              {nome}
+            </dt>
+            <dd className="tabular-nums">{formatarReais(valor)}</dd>
+          </div>
+        ))}
+        <div className="flex items-baseline justify-between gap-3 border-t border-border pt-1.5 font-semibold">
+          <dt>= Livre</dt>
+          <dd className={cn("tabular-nums", c.livre < 0 && "text-rose-500")}>{formatarReais(c.livre)}</dd>
+        </div>
+      </dl>
+      <p className="mt-3 text-xs text-muted-foreground">
+        Ainda posso gastar = Livre {formatarReais(c.livre)}{" "}
+        {c.sobraVariaveis >= 0
+          ? `+ sobra das variáveis ${formatarReais(c.sobraVariaveis)}`
+          : `− o que passou nas variáveis ${formatarReais(-c.sobraVariaveis)}`}
+        .{" "}
+        <Link href={configurar} className="font-medium text-primary hover:underline">
+          Ajustar meta e orçamento
+        </Link>
+      </p>
+    </div>
+  );
+}
+
+/** Modo Organizar: subir/descer grupos e subcategorias de despesa e mover subcategorias de grupo. */
+function Organizar({ categorias, volta }: { categorias: Categoria[]; volta: string }) {
+  const grupos = arvore(categorias.filter((c) => c.tipo === "despesa"));
+  return (
+    <ul>
+      {grupos.map((g, gi) => (
+        <li key={g.id} className="border-t border-border first:border-t-0">
+          <div className="flex items-center gap-3 px-5 py-2.5">
+            <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: g.cor ?? "#64748b" }} />
+            <span className="min-w-0 flex-1 truncate text-sm font-semibold">{g.nome}</span>
+            {!g.subcategorias.length && <MoverPara c={g} grupos={grupos} volta={volta} />}
+            <Setas id={g.id} primeiro={gi === 0} ultimo={gi === grupos.length - 1} volta={volta} nome={g.nome} />
+          </div>
+          {g.subcategorias.length > 0 && (
+            <ul className="bg-muted/20 pb-1">
+              {g.subcategorias.map((s, si) => (
+                <li key={s.id} className="flex items-center gap-3 py-1.5 ps-11 pe-5 text-sm">
+                  <span className="min-w-0 flex-1 truncate">{s.nome}</span>
+                  <MoverPara c={s} grupos={grupos} volta={volta} />
+                  <Setas id={s.id} primeiro={si === 0} ultimo={si === g.subcategorias.length - 1} volta={volta} nome={s.nome} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const botaoSeta =
+  "grid size-7 place-items-center rounded-md border border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-30";
+
+function Setas({ id, primeiro, ultimo, volta, nome }: { id: string; primeiro: boolean; ultimo: boolean; volta: string; nome: string }) {
+  return (
+    <span className="flex shrink-0 gap-1">
+      <form action={subirOuDescer.bind(null, id, -1, volta)}>
+        <button className={botaoSeta} disabled={primeiro} aria-label={`Subir ${nome}`} title="Subir">
+          <ArrowUpIcon className="size-3.5" />
+        </button>
+      </form>
+      <form action={subirOuDescer.bind(null, id, 1, volta)}>
+        <button className={botaoSeta} disabled={ultimo} aria-label={`Descer ${nome}`} title="Descer">
+          <ArrowDownIcon className="size-3.5" />
+        </button>
+      </form>
+    </span>
+  );
+}
+
+/** "Mover para…": outro grupo ou virar grupo (subcategoria), ou entrar num grupo (grupo sem subcategorias). */
+function MoverPara({ c, grupos, volta }: { c: Categoria; grupos: { id: string; nome: string }[]; volta: string }) {
+  const ehGrupo = !c.grupo_id;
+  return (
+    <form action={moverParaGrupo.bind(null, c.id, volta)} className="flex shrink-0 items-center gap-1">
+      <select
+        name="destino"
+        defaultValue={c.grupo_id ?? ""}
+        aria-label={`Mover ${c.nome} para`}
+        className="h-7 max-w-36 rounded-md border border-input bg-transparent px-1.5 text-xs dark:bg-input/30"
+      >
+        <option value="">{ehGrupo ? "— é um grupo" : "Virar grupo"}</option>
+        {grupos
+          .filter((g) => g.id !== c.id)
+          .map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.nome}
+            </option>
+          ))}
+      </select>
+      <button className="h-7 rounded-md border border-border bg-card px-2 text-xs font-medium hover:bg-muted">Mover</button>
+    </form>
   );
 }

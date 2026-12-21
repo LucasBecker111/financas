@@ -2,7 +2,9 @@
 // - Regime de caixa: cada lançamento conta no mês de `mes_caixa`.
 // - O previsto por categoria é o gasto NOVO do mês (à vista). Parcelas de compras
 //   (compra_id) ficam num bloco à parte, agrupadas pela categoria da compra (grupo →
-//   subcategoria), e não entram nas categorias de despesa.
+//   subcategoria). Exceção: parcela de categoria de despesa com orçamento no mês gasta
+//   esse orçamento (soma na categoria); no bloco Parcelas ela segue visível, marcada
+//   "no orçamento", e não soma de novo.
 // - Pagamento de fatura e transferência ficam fora (contaNoResultado).
 // - Meses passados: realizado. Mês atual e futuros: o maior entre previsto e realizado.
 import { contaNoResultado } from "./lancamentos.ts";
@@ -29,6 +31,19 @@ export const mesesDoAno = (ano: number) =>
 const mesDaLinha = (iso: string) => iso.slice(0, 7);
 const ehParcela = (l: Pick<LancOrc, "compra_id">) => !!l.compra_id;
 
+/** Orçado: mês (YYYY-MM) -> categoria -> centavos. */
+export type OrcadoPorMes = Map<string, Map<string, number>>;
+
+/** Parcela de categoria de despesa que tem orçamento no mês: conta no orçamento dela, não no bloco Parcelas. */
+export function parcelaNoOrcamento(
+  l: Pick<LancOrc, "compra_id" | "categoria_id" | "mes_caixa">,
+  tipoDe: Map<string, TipoCategoria>,
+  orc: OrcadoPorMes | undefined,
+): boolean {
+  if (!ehParcela(l) || !l.categoria_id || tipoDe.get(l.categoria_id) !== "despesa") return false;
+  return (orc?.get(mesDaLinha(l.mes_caixa))?.get(l.categoria_id) ?? 0) > 0;
+}
+
 /** Em qual categoria e com que valor (positivo = conta a favor do tipo) entra um lançamento. */
 export function valorNaCategoria(
   l: Pick<LancOrc, "valor_centavos" | "categoria_id">,
@@ -40,11 +55,14 @@ export function valorNaCategoria(
   return { chave: l.categoria_id!, centavos: tipo === "despesa" ? -valor : valor };
 }
 
-/** Realizado à vista: mês (YYYY-MM) -> categoria -> centavos. */
-export function realizadoAVista(lancs: LancOrc[], tipoDe: Map<string, TipoCategoria>) {
+/**
+ * Realizado à vista: mês (YYYY-MM) -> categoria -> centavos. Com `orc`, entram também as
+ * parcelas de categorias com orçamento no mês (parcelaNoOrcamento).
+ */
+export function realizadoAVista(lancs: LancOrc[], tipoDe: Map<string, TipoCategoria>, orc?: OrcadoPorMes) {
   const r = new Map<string, Map<string, number>>();
   for (const l of lancs) {
-    if (!contaNoResultado(l) || ehParcela(l)) continue;
+    if (!contaNoResultado(l) || (ehParcela(l) && !parcelaNoOrcamento(l, tipoDe, orc))) continue;
     const { chave, centavos } = valorNaCategoria(l, tipoDe);
     const mes = mesDaLinha(l.mes_caixa);
     const m = r.get(mes) ?? new Map<string, number>();
@@ -68,28 +86,51 @@ export function parcelasPorCartao(lancs: LancOrc[]) {
   return r;
 }
 
-/** Parcelas do ano por grupo → subcategoria (só linhas com valor), "Sem categoria" por último. */
-export function parcelasPorCategoria(lancs: LancOrc[], categorias: Categoria[], meses: string[]): LinhaAno[] {
+/**
+ * Parcelas do ano por grupo → subcategoria (só linhas com valor), "Sem categoria" por último.
+ * `valores` mostra todas as parcelas; `noOrcamento` é a parte que já conta no orçamento da
+ * categoria (com `orc`) e não deve somar de novo no bloco.
+ */
+export function parcelasPorCategoria(
+  lancs: LancOrc[],
+  categorias: Categoria[],
+  meses: string[],
+  orc?: OrcadoPorMes,
+): LinhaAno[] {
   const despesas = categorias.filter((c) => c.tipo === "despesa");
   const ids = new Set(despesas.map((c) => c.id));
+  const tipoDe = new Map(categorias.map((c) => [c.id, c.tipo]));
   const porCat = new Map<string, Map<string, number>>(); // categoria -> mês -> centavos (positivo)
+  const noOrc = new Map<string, Map<string, number>>(); // parte que já está no orçamento
+  const somar = (alvo: Map<string, Map<string, number>>, chave: string, mes: string, v: number) => {
+    const m = alvo.get(chave) ?? new Map<string, number>();
+    m.set(mes, (m.get(mes) ?? 0) + v);
+    alvo.set(chave, m);
+  };
   for (const l of lancs) {
     if (!contaNoResultado(l) || !ehParcela(l)) continue;
     const chave = l.categoria_id && ids.has(l.categoria_id) ? l.categoria_id : SEM_DESPESA;
-    const m = porCat.get(chave) ?? new Map<string, number>();
     const mes = mesDaLinha(l.mes_caixa);
-    m.set(mes, (m.get(mes) ?? 0) - Number(l.valor_centavos));
-    porCat.set(chave, m);
+    somar(porCat, chave, mes, -Number(l.valor_centavos));
+    if (parcelaNoOrcamento(l, tipoDe, orc)) somar(noOrc, chave, mes, -Number(l.valor_centavos));
   }
   const valores = (id: string) => meses.map((mes) => porCat.get(id)?.get(mes) ?? 0);
+  const noOrcamento = (id: string) => meses.map((mes) => noOrc.get(id)?.get(mes) ?? 0);
   const temValor = (xs: number[]) => xs.some((x) => x !== 0);
+  const somaLinhas = (base: number[], xs: number[][]) => xs.reduce((t, x) => soma(t, x), base);
   const linhas: LinhaAno[] = arvore(despesas)
     .map((g) => {
       const subs = g.subcategorias
-        .map((s) => ({ id: s.id, nome: s.nome, cor: g.cor, valores: valores(s.id), subs: [] }))
+        .map((s) => ({ id: s.id, nome: s.nome, cor: g.cor, valores: valores(s.id), noOrcamento: noOrcamento(s.id), subs: [] }))
         .filter((s) => temValor(s.valores));
-      const total = subs.reduce((t, s) => t.map((v, i) => v + s.valores[i]), valores(g.id));
-      return { id: g.id, nome: g.nome, cor: g.cor, valores: total, subs };
+      return {
+        id: g.id,
+        nome: g.nome,
+        cor: g.cor,
+        valores: somaLinhas(valores(g.id), subs.map((s) => s.valores)),
+        noOrcamento: somaLinhas(noOrcamento(g.id), subs.map((s) => s.noOrcamento)),
+        subs,
+      };
     })
     .filter((g) => temValor(g.valores));
   const sem = valores(SEM_DESPESA);
@@ -97,9 +138,16 @@ export function parcelasPorCategoria(lancs: LancOrc[], categorias: Categoria[], 
   return linhas;
 }
 
+/** Quanto do bloco Parcelas soma no mês `i` (o que já está nos orçamentos fica fora). */
+export const parcelasQueSomam = (ps: LinhaAno[], i: number) =>
+  ps.reduce((s, p) => s + p.valores[i] - (p.noOrcamento?.[i] ?? 0), 0);
+
+/** Quanto do bloco Parcelas já conta nos orçamentos das categorias, no mês `i`. */
+export const parcelasNosOrcamentos = (ps: LinhaAno[], i: number) => ps.reduce((s, p) => s + (p.noOrcamento?.[i] ?? 0), 0);
+
 /** Orçado: mês (YYYY-MM) -> categoria -> centavos. */
-export function orcadoPorMes(orcs: Orc[]) {
-  const r = new Map<string, Map<string, number>>();
+export function orcadoPorMes(orcs: Orc[]): OrcadoPorMes {
+  const r: OrcadoPorMes = new Map();
   for (const o of orcs) {
     const mes = mesDaLinha(o.mes);
     const m = r.get(mes) ?? new Map<string, number>();
@@ -154,6 +202,8 @@ export type LinhaAno = {
   cor: string | null;
   valores: number[]; // 12 meses
   subs: LinhaAno[];
+  /** Bloco Parcelas: parte de cada mês que já conta no orçamento da categoria (não soma de novo). */
+  noOrcamento?: number[];
   /** Despesa variável em mês em andamento: quanto já foi gasto e quanto está previsto (o valor é o maior). */
   andamento?: ({ real: number; previsto: number } | null)[];
 };
@@ -162,7 +212,7 @@ export type VisaoDoAno = {
   meses: { mes: string; situacao: Situacao }[];
   receitas: LinhaAno[];
   despesas: LinhaAno[];
-  /** Parcelas por grupo → subcategoria da compra; "Sem categoria" por último. */
+  /** Parcelas por grupo → subcategoria da compra; "Sem categoria" por último. As que já estão num orçamento vêm em `noOrcamento`. */
   parcelas: LinhaAno[];
   totais: { receitas: number[]; despesas: number[]; saldo: number[]; acumulado: number[] };
 };
@@ -181,8 +231,8 @@ export function visaoDoAno(p: {
 }): VisaoDoAno {
   const meses = mesesDoAno(p.ano).map((mes) => ({ mes, situacao: situacaoDoMes(mes, p.mesAtual, p.mesAte) }));
   const tipoDe = new Map(p.categorias.map((c) => [c.id, c.tipo]));
-  const real = realizadoAVista(p.lancamentos, tipoDe);
   const orc = orcadoPorMes(p.orcamentos);
+  const real = realizadoAVista(p.lancamentos, tipoDe, orc);
 
   const valores = (chave: string) =>
     meses.map(({ mes, situacao }) => valorDoMes(situacao, real.get(mes)?.get(chave) ?? 0, orc.get(mes)?.get(chave)));
@@ -216,10 +266,12 @@ export function visaoDoAno(p: {
 
   const receitas = linhas("receita");
   const despesas = linhas("despesa");
-  const parcelas = parcelasPorCategoria(p.lancamentos, p.categorias, meses.map((m) => m.mes));
+  const parcelas = parcelasPorCategoria(p.lancamentos, p.categorias, meses.map((m) => m.mes), orc);
 
   const totalReceitas = receitas.reduce((t, l) => soma(t, l.valores), zeros());
-  const totalDespesas = parcelas.reduce((t, l) => soma(t, l.valores), despesas.reduce((t, l) => soma(t, l.valores), zeros()));
+  const totalDespesas = despesas
+    .reduce((t, l) => soma(t, l.valores), zeros())
+    .map((v, i) => v + parcelasQueSomam(parcelas, i));
   const saldo = totalReceitas.map((r, i) => r - totalDespesas[i]);
   let acc = 0;
   const acumulado = saldo.map((s) => (acc += s));

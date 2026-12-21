@@ -8,7 +8,7 @@ import { exigirUsuario } from "@/lib/supabase/acesso";
 import { hoje, mesDe, nomeDoMes } from "@/lib/datas";
 import { formatarReais } from "@/lib/dinheiro";
 import { carregarDadosOrcamento } from "@/lib/orcamento-dados";
-import { visaoDoAno, type LinhaAno, type Situacao } from "@/lib/orcamento";
+import { parcelasNosOrcamentos, parcelasQueSomam, visaoDoAno, type LinhaAno, type Situacao } from "@/lib/orcamento";
 import { AvisoConfig } from "../../aviso-config";
 import { Cabecalho, Mensagens } from "@/components/comum";
 import { cn } from "@/lib/utils";
@@ -157,7 +157,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
                 {v.receitas.map((l) => (
                   <Linhas key={l.id} linha={l} meses={v.meses} prefixo="r" />
                 ))}
-                <Secao titulo="Despesas" valores={v.totais.despesas.map((t, i) => t - somaParcelas(v.parcelas, i))} meses={v.meses} />
+                <Secao titulo="Despesas" valores={v.totais.despesas.map((t, i) => t - parcelasQueSomam(v.parcelas, i))} meses={v.meses} />
                 {v.despesas.map((l) => (
                   <Linhas key={l.id} linha={l} meses={v.meses} prefixo="d" />
                 ))}
@@ -165,12 +165,15 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
                   <>
                     <Secao
                       titulo="Parcelas no cartão"
-                      valores={v.meses.map((_, i) => somaParcelas(v.parcelas, i))}
+                      valores={v.meses.map((_, i) => parcelasQueSomam(v.parcelas, i))}
                       meses={v.meses}
                     />
                     {v.parcelas.map((l) => (
                       <Linhas key={l.id} linha={l} meses={v.meses} prefixo="p" />
                     ))}
+                    {v.meses.some((_, i) => parcelasNosOrcamentos(v.parcelas, i)) && (
+                      <JaNosOrcamentos valores={v.meses.map((_, i) => parcelasNosOrcamentos(v.parcelas, i))} meses={v.meses} />
+                    )}
                   </>
                 )}
               </tbody>
@@ -187,7 +190,8 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
         <p className="px-1 text-xs text-muted-foreground">
           Regime de caixa: compras no cartão contam no mês do vencimento da fatura. Categorias mostram o gasto à vista;
           parcelas de compras já feitas (inclusive as previstas, que o banco ainda não lançou) ficam no bloco Parcelas
-          no cartão, pela categoria da compra. Nos meses à frente vale o previsto, ou o
+          no cartão, pela categoria da compra; parcela de categoria com orçamento no mês gasta esse orçamento e aparece
+          no bloco entre parênteses, sem somar de novo. Nos meses à frente vale o previsto, ou o
           realizado quando já passou dele. Nos meses em andamento, as despesas variáveis mostram gasto/previsto (a conta
           usa o maior). Pagamentos de fatura, transferências e aportes ficam de fora.
         </p>
@@ -195,8 +199,6 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
     </>
   );
 }
-
-const somaParcelas = (ps: { valores: number[] }[], i: number) => ps.reduce((s, p) => s + p.valores[i], 0);
 
 const fundo = (s: Situacao) => (s === "atual" ? "bg-primary/[0.06]" : "");
 
@@ -247,9 +249,18 @@ function Linhas({ linha, meses, prefixo }: { linha: LinhaAno; meses: Meses; pref
   const grupo = subs.length ? `${prefixo}:${linha.id}` : null;
   return (
     <>
-      <Linha nome={linha.nome} cor={linha.cor} valores={linha.valores} meses={meses} forte abre={grupo} />
+      <Linha nome={linha.nome} cor={linha.cor} valores={linha.valores} noOrcamento={linha.noOrcamento} meses={meses} forte abre={grupo} />
       {subs.map((s) => (
-        <Linha key={s.id} nome={s.nome} valores={s.valores} andamento={s.andamento} meses={meses} recuo grupo={grupo} />
+        <Linha
+          key={s.id}
+          nome={s.nome}
+          valores={s.valores}
+          noOrcamento={s.noOrcamento}
+          andamento={s.andamento}
+          meses={meses}
+          recuo
+          grupo={grupo}
+        />
       ))}
     </>
   );
@@ -259,6 +270,7 @@ function Linha({
   nome,
   cor,
   valores,
+  noOrcamento,
   andamento,
   meses,
   forte,
@@ -269,6 +281,8 @@ function Linha({
   nome: string;
   cor?: string | null;
   valores: number[];
+  /** Parcelas: parte que já conta no orçamento da categoria. */
+  noOrcamento?: number[];
   andamento?: LinhaAno["andamento"];
   meses: Meses;
   forte?: boolean;
@@ -297,11 +311,22 @@ function Linha({
             meses[i].situacao === "previsto" && "italic",
           )}
         >
-          <ValorDaCelula valor={x} andamento={andamento?.[i] ?? null} />
+          {noOrcamento?.[i] ? (
+            <ParcelaNoOrcamento valor={x} noOrcamento={noOrcamento[i]} />
+          ) : (
+            <ValorDaCelula valor={x} andamento={andamento?.[i] ?? null} />
+          )}
         </td>
       ))}
       <td className={cn("border-b border-border/60 px-4 py-1.5 text-end", forte ? "font-semibold" : "text-muted-foreground")}>
-        {curto(valores.reduce((s, x) => s + x, 0))}
+        {noOrcamento?.some((x) => x) ? (
+          <ParcelaNoOrcamento
+            valor={valores.reduce((s, x) => s + x, 0)}
+            noOrcamento={noOrcamento.reduce((s, x) => s + x, 0)}
+          />
+        ) : (
+          curto(valores.reduce((s, x) => s + x, 0))
+        )}
       </td>
     </>
   );
@@ -315,6 +340,40 @@ function Linha({
   return (
     <tr className="group hover:bg-muted/40" data-grupo={grupo ?? undefined}>
       {celulas}
+    </tr>
+  );
+}
+
+/**
+ * Parcela que já conta no orçamento da categoria: aparece entre parênteses e apagada (não soma no bloco).
+ * Se só parte está no orçamento (grupo com subcategorias diferentes), mostra o que soma e, ao lado, o resto.
+ */
+function ParcelaNoOrcamento({ valor, noOrcamento }: { valor: number; noOrcamento: number }) {
+  const somando = valor - noOrcamento;
+  const titulo = `${formatarReais(noOrcamento)} já contam no orçamento da categoria (não somam aqui)`;
+  return (
+    <span title={titulo}>
+      {somando !== 0 && <span>{curto(somando)} </span>}
+      <span className="text-muted-foreground/60">({curto(noOrcamento)})</span>
+    </span>
+  );
+}
+
+/** Linha de rodapé do bloco Parcelas: quanto das parcelas já está nos orçamentos das categorias. */
+function JaNosOrcamentos({ valores, meses }: { valores: number[]; meses: Meses }) {
+  return (
+    <tr>
+      <td className="sticky start-0 z-10 border-b border-border/60 bg-card px-4 py-1.5 text-muted-foreground italic">
+        Já nos orçamentos das categorias
+      </td>
+      {valores.map((x, i) => (
+        <td key={i} className={cn("border-b border-border/60 px-2 py-1.5 text-end text-muted-foreground/70", fundo(meses[i].situacao))}>
+          {x ? `(${curto(x)})` : "—"}
+        </td>
+      ))}
+      <td className="border-b border-border/60 px-4 py-1.5 text-end text-muted-foreground/70">
+        ({curto(valores.reduce((s, x) => s + x, 0))})
+      </td>
     </tr>
   );
 }

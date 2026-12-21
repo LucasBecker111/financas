@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Categoria } from "./categorias.ts";
-import { cobertura, comprometidoNoMes, mesPadrao, restanteDoMes, visaoDoMes, type LancMes } from "./mes.ts";
+import { cobertura, composicaoDoMes, comprometidoNoMes, mesPadrao, restanteDoMes, visaoDoMes, type LancMes } from "./mes.ts";
 
 const cat = (id: string, tipo: "despesa" | "receita", grupo_id: string | null = null, fixa = false): Categoria => ({
   id, nome: id, tipo, grupo_id, cor: null, ordem: 0, ativa: true, fixa,
@@ -122,13 +122,13 @@ describe("tela Mês", () => {
     assert.equal(new Set(v.grupos.map((g) => g.id)).size, v.grupos.length);
   });
 
-  it("parcelas agrupadas por categoria só para ver: total igual, sem entrar na categoria", () => {
+  it("parcelas: as de categoria sem orçamento somam no bloco; com orçamento, gastam o orçamento e só aparecem", () => {
     const parc = (valor: number, categoria_id: string | null, compra: string) =>
       l(valor, categoria_id, { compra_id: compra, parcela_numero: 2, parcela_total: 5 });
     const v = visaoDoMes({
       mes: "2027-01",
       categorias,
-      orcado,
+      orcado: new Map([["faxina", 42000]]), // mercado sem orçamento no mês
       meta: 0,
       lancamentos: [
         parc(-10000, "mercado", "c1"),
@@ -139,17 +139,48 @@ describe("tela Mês", () => {
       ],
     });
     assert.deepEqual(
-      v.parcelas.porCategoria.map((g) => [g.id, g.total, g.itens.length]),
+      v.parcelas.porCategoria.map((g) => [g.id, g.total, g.itens.length, g.noOrcamento]),
       [
-        ["faxina", 25000, 2],
-        ["mercado", 10000, 1],
-        [null, 30000, 1], // sem categoria sempre por último
+        ["mercado", 10000, 1, false],
+        ["faxina", 25000, 2, true], // no orçamento: depois das que somam
+        [null, 30000, 1, false], // sem categoria sempre por último
       ],
     );
-    assert.equal(v.parcelas.total, 65000);
-    // A categoria continua só com o gasto à vista: a parcela não conta duas vezes.
+    // O bloco soma só o que está fora dos orçamentos; o resto já está na categoria.
+    assert.equal(v.parcelas.total, 40000);
+    assert.equal(v.parcelas.noOrcamento, 25000);
     const faxina = v.grupos.find((g) => g.id === "casa")!.subs.find((s) => s.id === "faxina")!;
-    assert.equal(faxina.consumido, 7000);
+    assert.equal(faxina.consumido, 32000);
+    assert.equal(faxina.sobra, 42000 - 32000);
+    const mercado = v.grupos.find((g) => g.id === "alimentacao")!.subs.find((s) => s.id === "mercado")!;
+    assert.equal(mercado.consumido, 0);
+    // Cada parcela conta uma vez no comprometido: 32.000 (faxina) + 40.000 (bloco).
+    assert.equal(comprometidoNoMes(v), 72000);
+  });
+
+  it("composição do mês: gasto + fixos a pagar + aporte + ainda posso gastar = receitas", () => {
+    const parc = (valor: number, categoria_id: string | null) =>
+      l(valor, categoria_id, { compra_id: `c${valor}`, parcela_numero: 1, parcela_total: 3 });
+    const v = visaoDoMes({
+      mes: "2027-01",
+      categorias,
+      orcado,
+      meta: 500000,
+      lancamentos: [l(-100000, "aluguel"), l(-60000, "mercado"), l(-80000, "ifood"), parc(-20000, null), l(-5000, null)],
+    });
+    const c = composicaoDoMes(v);
+    assert.equal(c.gasto, 100000 + 60000 + 80000 + 20000 + 5000);
+    assert.equal(c.fixosAPagar, 420000 - 100000);
+    assert.equal(c.gasto + c.fixosAPagar + c.aporte + c.aindaPossoGastar, c.receitas);
+    assert.equal(c.sobraVariaveis + c.livre, c.aindaPossoGastar);
+    const k = c.contaDoLivre;
+    assert.equal(k.receitas - k.aporte - k.fixos - k.limites - k.parcelas - k.semCategoria, c.livre);
+    assert.equal(c.passou, 0);
+
+    // Passou da receita: nada para gastar e quanto passou.
+    const apertado = composicaoDoMes(visaoDoMes({ mes: "2027-01", categorias, orcado, meta: 2400000, lancamentos: [] }));
+    assert.equal(apertado.aindaPossoGastar, 0);
+    assert.equal(apertado.gasto + apertado.fixosAPagar + apertado.aporte - apertado.passou, apertado.receitas);
   });
 
   it("receita: previsto ou recebido, o maior; entrada sem categoria na conta conta como receita", () => {

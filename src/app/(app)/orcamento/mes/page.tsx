@@ -9,7 +9,8 @@ import { ehMes, hoje, mesDe, somarMeses } from "@/lib/datas";
 import { formatarReais } from "@/lib/dinheiro";
 import { arvore, type Categoria, type Grupo, type TipoCategoria } from "@/lib/categorias";
 import { carregarDadosOrcamento } from "@/lib/orcamento-dados";
-import { mediaRecente, orcadoPorMes, parcelasPorCartao, realizadoAVista } from "@/lib/orcamento";
+import { mediaRecente, orcadoPorMes, parcelaNoOrcamento, realizadoAVista } from "@/lib/orcamento";
+import { contaNoResultado } from "@/lib/lancamentos";
 import { AvisoConfig } from "../../../aviso-config";
 import { Cabecalho, Mensagens, SeletorDeMes, botao, botaoSecundario, tituloDoMes } from "@/components/comum";
 import { cn } from "@/lib/utils";
@@ -66,9 +67,13 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento/mes">, "sea
 
   const { categorias, lancamentos, orcamentos, primeiroMes } = carregado;
   const tipoDe = new Map(categorias.map((c) => [c.id, c.tipo]));
-  const realizado = realizadoAVista(lancamentos, tipoDe);
-  const orcado = orcadoPorMes(orcamentos).get(mes) ?? new Map<string, number>();
-  const parcelasDoMes = [...parcelasPorCartao(lancamentos).values()].reduce((s, m) => s + (m.get(mes) ?? 0), 0);
+  const orcadoTodos = orcadoPorMes(orcamentos);
+  // Parcela de categoria com orçamento no mês gasta o orçamento dela (entra no realizado e sai das parcelas).
+  const realizado = realizadoAVista(lancamentos, tipoDe, orcadoTodos);
+  const orcado = orcadoTodos.get(mes) ?? new Map<string, number>();
+  const parcelasDoMes = lancamentos
+    .filter((l) => l.compra_id && l.mes_caixa.startsWith(mes) && contaNoResultado(l) && !parcelaNoOrcamento(l, tipoDe, orcadoTodos))
+    .reduce((s, l) => s - Number(l.valor_centavos), 0);
   const dados: Dados = {
     real: (cat, m) => realizado.get(m)?.get(cat) ?? 0,
     orcado,
