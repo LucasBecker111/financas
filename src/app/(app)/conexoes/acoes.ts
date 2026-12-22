@@ -6,6 +6,7 @@ import { criarConnectToken, idDoMeuPluggy, pluggyConfigurado } from "@/lib/plugg
 import { sincronizarConexao } from "@/lib/pluggy/sincronizar";
 import { registrarFoto } from "@/lib/patrimonio-dados";
 import { hoje } from "@/lib/datas";
+import { precisaSincronizar } from "@/lib/sincronizacao-auto";
 
 const PAGINA = "/conexoes";
 
@@ -45,12 +46,7 @@ export async function salvarBancosConectados(itemIds: string[]) {
     .in("pluggy_item_id", validos);
   if (error) voltar(PAGINA, { erro: error.message });
 
-  const resumos = [];
-  for (const c of conexoes) resumos.push(await sincronizarConexao(supabase, user.id, c));
-  // Foto do patrimônio do mês (gráfico de evolução). Não derruba a sincronização.
-  await registrarFoto(supabase, user.id, hoje()).catch((e) =>
-    console.error("Foto do patrimônio:", e instanceof Error ? e.message : e),
-  );
+  const resumos = await sincronizarLista(supabase, user.id, conexoes);
   revalidatePath("/", "layout");
   const total = resumos.reduce((s, r) => s + r.importados, 0);
   const texto = `${validos.length} banco(s) conectado(s). Sincronizado: ${total} lançamentos.`;
@@ -92,12 +88,7 @@ export async function sincronizarTudo() {
   if (error) voltar(PAGINA, { erro: error.message });
   if (!conexoes.length) voltar(PAGINA, { erro: "Adicione um banco antes de sincronizar." });
 
-  const resumos = [];
-  for (const c of conexoes) resumos.push(await sincronizarConexao(supabase, user.id, c));
-  // Foto do patrimônio do mês (gráfico de evolução). Não derruba a sincronização.
-  await registrarFoto(supabase, user.id, hoje()).catch((e) =>
-    console.error("Foto do patrimônio:", e instanceof Error ? e.message : e),
-  );
+  const resumos = await sincronizarLista(supabase, user.id, conexoes);
   revalidatePath("/", "layout");
 
   const erros = resumos.filter((r) => r.erro);
@@ -108,4 +99,37 @@ export async function sincronizarTudo() {
     voltar(PAGINA, { erro: `${erros.length} banco(s) com erro (veja abaixo). ${texto}` });
   }
   voltar(PAGINA, { ok: texto });
+}
+
+type Supa = Awaited<ReturnType<typeof exigirUsuario>>["supabase"];
+
+/** Sincroniza cada banco e tira a foto do patrimônio do mês (a foto não derruba a sincronização). */
+async function sincronizarLista(supabase: Supa, userId: string, conexoes: { id: string; pluggy_item_id: string }[]) {
+  const resumos = [];
+  for (const c of conexoes) resumos.push(await sincronizarConexao(supabase, userId, c));
+  await registrarFoto(supabase, userId, hoje()).catch((e) =>
+    console.error("Foto do patrimônio:", e instanceof Error ? e.message : e),
+  );
+  return resumos;
+}
+
+/**
+ * Sincronização automática (chamada ao abrir o app): só busca no banco se a última
+ * sincronização tiver mais de 6 h. Não troca de tela; devolve o que fez.
+ */
+export async function sincronizarSeAntigo(): Promise<{ feito: boolean; importados?: number; erro?: string }> {
+  const { supabase, user } = await exigirUsuario();
+  if (!pluggyConfigurado()) return { feito: false };
+  const { data: conexoes, error } = await supabase.from("conexoes").select("id, pluggy_item_id, sincronizado_em").order("created_at");
+  if (error) return { feito: false, erro: error.message };
+  if (!precisaSincronizar(conexoes.map((c) => c.sincronizado_em), new Date())) return { feito: false };
+
+  const resumos = await sincronizarLista(supabase, user.id, conexoes);
+  revalidatePath("/", "layout");
+  const erros = resumos.filter((r) => r.erro).length;
+  return {
+    feito: true,
+    importados: resumos.reduce((s, r) => s + r.importados, 0),
+    ...(erros ? { erro: `${erros} banco(s) com erro na sincronização (veja em Conexões).` } : {}),
+  };
 }

@@ -6,6 +6,7 @@ import { sair } from "../login/actions";
 import { Logo, MenuLateral } from "./menu-lateral";
 import { MenuCelular } from "./menu-celular";
 import { BarraCelular } from "./barra-celular";
+import { SincronizacaoAutomatica } from "./sincronizacao-automatica";
 
 const botaoRedondo =
   "inline-flex size-9 items-center justify-center rounded-full border border-border/60 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground";
@@ -50,6 +51,7 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
         <div className="mx-auto max-w-7xl p-4 pb-28 sm:p-6 sm:pb-28 lg:pb-6">{children}</div>
       </main>
       <BarraCelular />
+      <SincronizacaoAutomatica />
     </div>
   );
 }

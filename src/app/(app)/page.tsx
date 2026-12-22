@@ -2,7 +2,7 @@
 // e o compilado por categoria. Regras e contas em src/lib/mes.ts (com testes).
 import { Suspense } from "react";
 import Link from "next/link";
-import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, CreditCardIcon, LockIcon, TagIcon, WalletIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, CreditCardIcon, LockIcon, RefreshCwIcon, TagIcon, WalletIcon } from "lucide-react";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { exigirUsuario } from "@/lib/supabase/acesso";
 import { ehMes, hoje, saudacao, somarMeses } from "@/lib/datas";
@@ -17,6 +17,7 @@ import { parcelasPrevistas, type ParcelaConhecida } from "@/lib/parcelas-previst
 import { AvisoConfig } from "../aviso-config";
 import { Cabecalho, Mensagens, SeletorDeMes, botaoSecundario, tituloDoMes } from "@/components/comum";
 import { cn } from "@/lib/utils";
+import { haQuanto, HORAS_DESATUALIZADO, ultimaSincronizacao } from "@/lib/sincronizacao-auto";
 
 export default function Mes(props: PageProps<"/">) {
   return (
@@ -52,6 +53,7 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
         .order("id")
         .range(i, f),
     ),
+    supabase.from("conexoes").select("sincronizado_em"),
   ]).catch((e: Error) => e);
 
   const cabecalho = (
@@ -65,7 +67,8 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
       </>
     );
   }
-  const [lancamentosDoMes, catR, orcR, metaR, cartoesR, parcelasConhecidas] = dados;
+  const [lancamentosDoMes, catR, orcR, metaR, cartoesR, parcelasConhecidas, conexoesR] = dados;
+  const datasSinc = ((conexoesR.data ?? []) as { sincronizado_em: string | null }[]).map((c) => c.sincronizado_em);
   const cartoes = (cartoesR.data ?? []) as { id: string; nome: string; dia_fechamento: number; dia_vencimento: number }[];
 
   // Parcelas futuras previstas (o banco só manda as já lançadas) que caem neste mês.
@@ -120,6 +123,8 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
       <div className="space-y-5">
         <Mensagens erro={sp.erro} ok={sp.ok} />
         {falha && <Mensagens erro={`Falta atualizar o banco (rode a migração nova no SQL Editor do Supabase): ${falha}`} />}
+
+        {datasSinc.length > 0 && <StatusDoBanco datas={datasSinc} />}
 
         {/* Destaque */}
         <section
@@ -570,5 +575,22 @@ function MoverPara({ c, grupos, volta }: { c: Categoria; grupos: { id: string; n
       </select>
       <button className="h-7 rounded-md border border-border bg-card px-2 text-xs font-medium hover:bg-muted">Mover</button>
     </form>
+  );
+}
+
+/** Quando os lançamentos do banco foram trazidos pela última vez (a sincronização automática roda ao abrir o app). */
+function StatusDoBanco({ datas }: { datas: (string | null)[] }) {
+  const ultima = ultimaSincronizacao(datas);
+  const agora = new Date();
+  const velho = !ultima || agora.getTime() - ultima.getTime() > HORAS_DESATUALIZADO * 60 * 60 * 1000;
+  return (
+    <p className={cn("-mt-2 flex items-center gap-1.5 text-xs", velho ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground")}>
+      <RefreshCwIcon className="size-3" aria-hidden />
+      {ultima ? `Lançamentos do banco atualizados ${haQuanto(ultima, agora)}` : "Há banco ainda não sincronizado"}
+      {" · "}
+      <Link href="/conexoes" className="font-medium text-primary hover:underline">
+        {velho ? "Sincronizar agora" : "Conexões"}
+      </Link>
+    </p>
   );
 }
