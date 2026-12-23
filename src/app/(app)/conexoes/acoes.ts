@@ -2,11 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import { exigirUsuario, voltar } from "@/lib/supabase/acesso";
-import { criarConnectToken, idDoMeuPluggy, pluggyConfigurado } from "@/lib/pluggy/api";
+import { buscarItem, criarConnectToken, idDoMeuPluggy, pluggyConfigurado } from "@/lib/pluggy/api";
 import { sincronizarConexao } from "@/lib/pluggy/sincronizar";
 import { registrarFoto } from "@/lib/patrimonio-dados";
 import { hoje } from "@/lib/datas";
-import { precisaSincronizar } from "@/lib/sincronizacao-auto";
+import { precisaSincronizar, temNovidade } from "@/lib/sincronizacao-auto";
 
 const PAGINA = "/conexoes";
 
@@ -114,22 +114,34 @@ async function sincronizarLista(supabase: Supa, userId: string, conexoes: { id: 
 }
 
 /**
- * Sincronização automática (chamada ao abrir o app): só busca no banco se a última
- * sincronização tiver mais de 6 h. Não troca de tela; devolve o que fez.
+ * Atualiza os dados do banco sem trocar de tela. `forcar` (botão de atualizar) busca sempre;
+ * sem ele (ao abrir o app ou voltar para a aba), só busca se o Pluggy tem novidade ou se a
+ * última sincronização passou de 6 h.
  */
-export async function sincronizarSeAntigo(): Promise<{ feito: boolean; importados?: number; erro?: string }> {
+export async function atualizarDoBanco(forcar: boolean): Promise<{ feito: boolean; erro?: string }> {
   const { supabase, user } = await exigirUsuario();
-  if (!pluggyConfigurado()) return { feito: false };
+  if (!pluggyConfigurado()) {
+    return { feito: false, erro: "Faltam as chaves do Pluggy neste endereço do app (PLUGGY_CLIENT_ID e PLUGGY_CLIENT_SECRET)." };
+  }
   const { data: conexoes, error } = await supabase.from("conexoes").select("id, pluggy_item_id, sincronizado_em").order("created_at");
-  if (error) return { feito: false, erro: error.message };
-  if (!precisaSincronizar(conexoes.map((c) => c.sincronizado_em), new Date())) return { feito: false };
+  if (error) return { feito: false, erro: `Não consegui ler as conexões: ${error.message}` };
+  if (!conexoes.length) return forcar ? { feito: false, erro: "Nenhum banco conectado (veja em Conexões)." } : { feito: false };
+
+  if (forcar !== true && !precisaSincronizar(conexoes.map((c) => c.sincronizado_em), new Date())) {
+    const noPluggy = await Promise.all(
+      conexoes.map(async (c) => ({
+        sincronizado_em: c.sincronizado_em as string | null,
+        atualizado_no_pluggy: await buscarItem(c.pluggy_item_id).then(
+          (i) => i.lastUpdatedAt,
+          () => null,
+        ),
+      })),
+    );
+    if (!temNovidade(noPluggy)) return { feito: false };
+  }
 
   const resumos = await sincronizarLista(supabase, user.id, conexoes);
   revalidatePath("/", "layout");
   const erros = resumos.filter((r) => r.erro).length;
-  return {
-    feito: true,
-    importados: resumos.reduce((s, r) => s + r.importados, 0),
-    ...(erros ? { erro: `${erros} banco(s) com erro na sincronização (veja em Conexões).` } : {}),
-  };
+  return { feito: true, ...(erros ? { erro: `${erros} banco(s) com erro na atualização (veja em Conexões).` } : {}) };
 }

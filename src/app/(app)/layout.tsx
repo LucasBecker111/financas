@@ -6,7 +6,7 @@ import { sair } from "../login/actions";
 import { Logo, MenuLateral } from "./menu-lateral";
 import { MenuCelular } from "./menu-celular";
 import { BarraCelular } from "./barra-celular";
-import { SincronizacaoAutomatica } from "./sincronizacao-automatica";
+import { BotaoAtualizar, Sincronizacao } from "./sincronizacao";
 
 const botaoRedondo =
   "inline-flex size-9 items-center justify-center rounded-full border border-border/60 text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground";
@@ -14,6 +14,7 @@ const botaoRedondo =
 function Acoes() {
   return (
     <div className="flex shrink-0 items-center gap-2">
+      <BotaoAtualizar className={botaoRedondo} />
       <BotaoTema className={botaoRedondo} />
       <form action={sair}>
         <button type="submit" title="Sair" aria-label="Sair" className={botaoRedondo}>
@@ -26,6 +27,7 @@ function Acoes() {
 
 export default function AppLayout({ children }: LayoutProps<"/">) {
   return (
+    <Sincronizacao>
     <div className="min-h-dvh bg-background">
       {/* Celular: topo com o botão do menu (gaveta) */}
       <header className="sticky top-0 z-40 flex h-14 items-center gap-3 border-b border-sidebar-border bg-sidebar px-4 lg:hidden">
@@ -51,7 +53,7 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
         <div className="mx-auto max-w-7xl p-4 pb-28 sm:p-6 sm:pb-28 lg:pb-6">{children}</div>
       </main>
       <BarraCelular />
-      <SincronizacaoAutomatica />
     </div>
+    </Sincronizacao>
   );
 }

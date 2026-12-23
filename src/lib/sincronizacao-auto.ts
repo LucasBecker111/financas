@@ -1,5 +1,6 @@
-// Sincronização automática com o banco (Meu Pluggy): ao abrir o app, se a última
-// sincronização tiver mais de HORAS_ENTRE_SINCRONIZACOES, o app busca de novo sozinho.
+// Sincronização automática com o banco (Meu Pluggy): ao abrir o app ou voltar para a aba, se o
+// Pluggy recebeu dados do banco depois da última sincronização (temNovidade) ou se ela tiver mais
+// de HORAS_ENTRE_SINCRONIZACOES, o app busca de novo sozinho.
 
 export const HORAS_ENTRE_SINCRONIZACOES = 6;
 /** A partir daqui a tela Mês avisa que os lançamentos estão desatualizados. */
@@ -18,6 +19,15 @@ export function precisaSincronizar(datas: (string | null)[], agora: Date, horas 
   if (!datas.length) return false;
   const ultima = ultimaSincronizacao(datas);
   return !ultima || agora.getTime() - ultima.getTime() >= horas * HORA;
+}
+
+/** O Pluggy atualizou algum banco depois da última vez que trouxemos os dados dele? */
+export function temNovidade(conexoes: { sincronizado_em: string | null; atualizado_no_pluggy: string | null | undefined }[]): boolean {
+  return conexoes.some(
+    (c) =>
+      !!c.atualizado_no_pluggy &&
+      (!c.sincronizado_em || new Date(c.atualizado_no_pluggy).getTime() > new Date(c.sincronizado_em).getTime()),
+  );
 }
 
 /** "agora há pouco", "há 40 min", "há 3 h", "há 2 dias". */

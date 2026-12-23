@@ -12,6 +12,7 @@ import { arvore, COLUNAS_CATEGORIA, type Categoria } from "@/lib/categorias";
 import { orcadoPorMes, type Orc } from "@/lib/orcamento";
 import { composicaoDoMes, mesPadrao, visaoDoMes, type BlocoGrupo, type LancMes, type LinhaCategoria } from "@/lib/mes";
 import { moverParaGrupo, subirOuDescer } from "./categorias/acoes";
+import { LinkAtualizar } from "./sincronizacao";
 import { faturaDaCompra } from "@/lib/fatura";
 import { parcelasPrevistas, type ParcelaConhecida } from "@/lib/parcelas-previstas";
 import { AvisoConfig } from "../aviso-config";
@@ -588,9 +589,7 @@ function StatusDoBanco({ datas }: { datas: (string | null)[] }) {
       <RefreshCwIcon className="size-3" aria-hidden />
       {ultima ? `Lançamentos do banco atualizados ${haQuanto(ultima, agora)}` : "Há banco ainda não sincronizado"}
       {" · "}
-      <Link href="/conexoes" className="font-medium text-primary hover:underline">
-        {velho ? "Sincronizar agora" : "Conexões"}
-      </Link>
+      <LinkAtualizar />
     </p>
   );
 }
