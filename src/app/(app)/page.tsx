@@ -138,7 +138,7 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
         >
           <div className="pointer-events-none absolute -end-16 -top-16 size-56 rounded-full bg-white/10 blur-2xl" />
           <p className="text-sm font-medium text-white/80">Ainda posso gastar:</p>
-          <p className="mt-1 text-5xl font-bold tracking-tight tabular-nums sm:text-6xl">
+          <p className="mt-1 text-4xl min-[430px]:text-5xl font-bold tracking-tight tabular-nums sm:text-6xl">
             {negativo ? "−" : ""}
             {formatarReais(Math.abs(v.disponivel))}
           </p>
@@ -410,49 +410,79 @@ type Comp = ReturnType<typeof composicaoDoMes>;
 function Composicao({ c }: { c: Comp }) {
   const partes = [
     { nome: "Já gasto", valor: c.gasto, cor: "bg-white" },
-    { nome: "Fixos a pagar", valor: c.fixosAPagar, cor: "bg-white/60" },
-    { nome: "Aporte", valor: c.aporte, cor: "bg-emerald-300" },
+    { nome: "Fixos a pagar", valor: c.fixosAPagar, cor: "bg-amber-400" },
+    { nome: "Aporte", valor: c.aporte, cor: "bg-emerald-400" },
     // "Ainda posso gastar" dividido em sobra das variáveis e livre, quando os dois são positivos.
     ...(c.sobraVariaveis >= 0 && c.livre >= 0
       ? [
-          { nome: "Sobra das variáveis", valor: c.sobraVariaveis, cor: "bg-white/35" },
-          { nome: "Livre", valor: c.livre, cor: "bg-white/20" },
+          { nome: "Sobra das variáveis", valor: c.sobraVariaveis, cor: "bg-sky-400" },
+          { nome: "Livre", valor: c.livre, cor: "bg-sky-200" },
         ]
-      : [{ nome: "Ainda posso gastar", valor: c.aindaPossoGastar, cor: "bg-white/25" }]),
+      : [{ nome: "Ainda posso gastar", valor: c.aindaPossoGastar, cor: "bg-sky-300" }]),
   ].filter((p) => p.valor > 0);
   const escala = Math.max(c.receitas, c.gasto + c.fixosAPagar + c.aporte);
   if (escala <= 0) return null;
   const pct = (x: number) => `${(x / escala) * 100}%`;
+  const passou = c.passou > 0;
+  const corte = c.receitas / escala;
+  // "passou" cabe acima da barra, à direita da linha? Se não (ou no celular), vai para a legenda.
+  const cabePassou = corte <= 0.75;
   return (
     <div className="mt-6">
-      <div className="relative">
-        <div className="flex h-3 gap-0.5 overflow-hidden rounded-full bg-white/10" role="img" aria-label="Para onde vai a receita do mês">
-          {partes.map((p) => (
-            <span key={p.nome} className={cn("h-full first:rounded-s-full last:rounded-e-full", p.cor)} style={{ width: pct(p.valor) }} title={`${p.nome}: ${formatarReais(p.valor)}`} />
-          ))}
+      {passou && (
+        <div className="relative mb-3 h-6 text-xs">
+          <span
+            className={cn(
+              "absolute top-0 rounded-md bg-slate-900 px-2 py-1 leading-4 font-semibold whitespace-nowrap tabular-nums",
+              corte > 0.5 && "-translate-x-full",
+            )}
+            style={{ left: pct(c.receitas) }}
+          >
+            Receita {formatarReais(c.receitas)}
+          </span>
+          {cabePassou && (
+            <span className="absolute end-0 top-0 hidden py-1 leading-4 font-semibold tabular-nums sm:block">
+              passou {formatarReais(c.passou)}
+            </span>
+          )}
         </div>
-        {c.passou > 0 && (
-          // Marca da receita: o que fica à direita dela passou do que entra.
-          <span className="absolute -top-1 -bottom-1 w-0.5 rounded bg-white" style={{ left: pct(c.receitas) }} title="Receita do mês" />
-        )}
+      )}
+      <div className="rounded-lg bg-black/60 p-1">
+        <div className="relative">
+          <div className="flex h-4.5 gap-[3px] overflow-hidden rounded" role="img" aria-label="Para onde vai a receita do mês">
+            {partes.map((p) => (
+              <span key={p.nome} className={cn("h-full", p.cor)} style={{ width: pct(p.valor) }} title={`${p.nome}: ${formatarReais(p.valor)}`} />
+            ))}
+          </div>
+          {passou && (
+            // Linha de corte: o que fica à direita dela passou do que entra.
+            <span
+              className="absolute -top-4 -bottom-2 w-1 -translate-x-1/2 rounded-sm bg-slate-900 ring-1 ring-white"
+              style={{ left: pct(c.receitas) }}
+              title="Receita do mês"
+            />
+          )}
+        </div>
       </div>
-      <dl className="mt-3 grid grid-cols-2 gap-x-5 gap-y-2 text-xs sm:grid-cols-3 lg:grid-cols-6">
-        <div>
-          <dt className="text-white/70">Receita</dt>
-          <dd className="font-semibold tabular-nums">{formatarReais(c.receitas)}</dd>
-        </div>
+      <dl className="mt-4 grid grid-cols-2 gap-x-5 gap-y-2 text-xs sm:grid-cols-3 lg:grid-cols-6">
+        {!passou && (
+          <div>
+            <dt className="text-white/80">Receita</dt>
+            <dd className="font-semibold tabular-nums">{formatarReais(c.receitas)}</dd>
+          </div>
+        )}
         {partes.map((p) => (
           <div key={p.nome}>
-            <dt className="flex items-center gap-1.5 text-white/70">
-              <span className={cn("size-2 shrink-0 rounded-full", p.cor)} />
+            <dt className="flex items-center gap-1.5 text-white/80">
+              <span className={cn("size-2.5 shrink-0 rounded-[3px]", p.cor)} />
               {p.nome}
             </dt>
             <dd className="font-semibold tabular-nums">{formatarReais(p.valor)}</dd>
           </div>
         ))}
-        {c.passou > 0 && (
-          <div>
-            <dt className="text-white/70">Passou da receita</dt>
+        {passou && (
+          <div className={cn(cabePassou && "sm:hidden")}>
+            <dt className="text-white/80">Passou da receita</dt>
             <dd className="font-semibold tabular-nums">{formatarReais(c.passou)}</dd>
           </div>
         )}

@@ -20,6 +20,8 @@ export type LancamentoLinha = {
   pluggy_transaction_id?: string | null;
   /** Parcela prevista (ainda não lançada pelo banco): não existe no banco de dados. */
   prevista?: boolean;
+  /** Receita ou fixo do orçamento que ainda não aconteceu (previstos-orcamento.ts); idem. */
+  doOrcamento?: boolean;
 };
 
 export const COLUNAS_LANCAMENTO =

@@ -4,6 +4,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buscarTudo } from "../contas";
 import { categoriasHerdadas } from "../lancamentos";
+import { categoriasRecorrentes } from "../previstos-orcamento";
 import {
   buscarContas,
   buscarFaturas,
@@ -293,6 +294,38 @@ async function herdarCategorias(supabase: SupabaseClient, compras: string[]) {
 }
 
 /**
+ * Lançamento novo que repete um já classificado (salário, aluguel, condomínio…) recebe a mesma
+ * categoria. Só receitas e despesas fixas; os que já estavam no app não mudam.
+ */
+async function reconhecerRecorrentes(supabase: SupabaseClient, novos: string[]) {
+  if (!novos.length) return;
+  const { data: cats, error } = await supabase.from("categorias").select("id, tipo, fixa");
+  if (error) throw new Error(`Reconhecendo categorias: ${error.message}`);
+  const alvo = (cats ?? []).filter((c) => c.tipo === "receita" || c.fixa).map((c) => c.id as string);
+  if (!alvo.length) return;
+  type Linha = { id: string; descricao: string; valor_centavos: number; data: string };
+  const colunas = "id, descricao, valor_centavos, data, categoria_id";
+  const historico = await buscarTudo<Linha & { categoria_id: string }>((de, ate) =>
+    supabase.from("lancamentos").select(colunas).in("categoria_id", alvo).is("compra_id", null).order("id").range(de, ate),
+  );
+  if (!historico.length) return;
+  for (let i = 0; i < novos.length; i += 100) {
+    const { data, error: e } = await supabase
+      .from("lancamentos")
+      .select(colunas)
+      .in("pluggy_transaction_id", novos.slice(i, i + 100))
+      .is("categoria_id", null)
+      .is("compra_id", null)
+      .eq("tipo", "normal");
+    if (e) throw new Error(`Reconhecendo categorias: ${e.message}`);
+    for (const [categoria, ids] of categoriasRecorrentes((data ?? []) as Linha[], historico)) {
+      const { error: eu } = await supabase.from("lancamentos").update({ categoria_id: categoria }).in("id", ids).is("categoria_id", null);
+      if (eu) throw new Error(`Reconhecendo categorias: ${eu.message}`);
+    }
+  }
+}
+
+/**
  * Grava as linhas importadas de uma conta/cartão: insere ou atualiza pelo ID do Pluggy e
  * apaga as importadas que o banco não lista mais. Compra movida à mão mantém a fatura escolhida.
  */
@@ -359,6 +392,12 @@ async function salvar(
   }
 
   await herdarCategorias(supabase, [...new Set(linhas.map((l) => l.compra_id).filter((c): c is string => !!c))]);
+
+  const jaEstavam = new Set(existentes.map((e) => e.pluggy_transaction_id));
+  await reconhecerRecorrentes(
+    supabase,
+    linhas.filter((l) => !l.compra_id && !jaEstavam.has(l.pluggy_transaction_id)).map((l) => l.pluggy_transaction_id),
+  );
 
   const atuais = new Set(linhas.map((l) => l.pluggy_transaction_id));
   const sumiram = existentes.filter((e) => !atuais.has(e.pluggy_transaction_id)).map((e) => e.id);

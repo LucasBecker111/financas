@@ -31,6 +31,8 @@ import {
 import { buscarTudo } from "@/lib/contas";
 import { carregarPrevistas } from "@/lib/parcelas-previstas-dados";
 import { cn } from "@/lib/utils";
+import { orcadoPorMes, type Orc } from "@/lib/orcamento";
+import { previstosDoOrcamento } from "@/lib/previstos-orcamento";
 import { arvore, COLUNAS_CATEGORIA, nomeCompleto, type Categoria } from "@/lib/categorias";
 import { OpcoesCategoria } from "@/components/categorias";
 import { criarLancamento } from "./acoes";
@@ -87,7 +89,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
     }
   };
 
-  const [lancR, contasR, cartoesR, semR, resumoR, previstasR] = await Promise.all([
+  const [lancR, contasR, cartoesR, semR, resumoR, previstasR, orcR] = await Promise.all([
     lerLancamentos(),
     supabase.from("contas").select("id, nome").order("nome"),
     supabase.from("cartoes").select("id, nome").order("nome"),
@@ -99,11 +101,12 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
       .not("tipo", "in", "(transferencia,pagamento_fatura)"),
     supabase
       .from("lancamentos")
-      .select("categoria_id, valor_centavos, tipo, cartao_id")
+      .select("categoria_id, valor_centavos, tipo, cartao_id, compra_id")
       .eq("mes_caixa", `${mes}-01`)
       .not("tipo", "in", "(transferencia,pagamento_fatura)"),
     // Parcelas que o banco ainda não lançou (faturas que não fecharam): entram no mês, marcadas.
     todosMeses ? Promise.resolve([]) : carregarPrevistas(supabase, dataHoje).catch(() => []),
+    supabase.from("orcamentos").select("categoria_id, mes, valor_centavos").eq("mes", `${mes}-01`),
   ]);
   const previstas: LancamentoLinha[] = previstasR
     .filter((p) => p.mes_caixa === `${mes}-01`)
@@ -125,18 +128,48 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
       prevista: true,
     }));
   const semCategoria = (semR.count ?? 0) + previstas.filter((p) => !p.categoria_id).length;
-  const gastos = gastosPorGrupo(
-    [
-      ...((resumoR.data ?? []) as { categoria_id: string | null; valor_centavos: number; tipo: string; cartao_id: string | null }[]),
-      ...previstas.map((p) => ({ categoria_id: p.categoria_id ?? null, valor_centavos: p.valor_centavos, tipo: p.tipo, cartao_id: p.cartao_id })),
-    ],
-    porId,
-  );
-  const maiorGasto = Math.max(1, ...gastos.map((g) => g.valor));
-  const previstasDoFiltro = previstas.filter((p) =>
+  const doMes = [
+    ...((resumoR.data ?? []) as { categoria_id: string | null; valor_centavos: number; tipo: string; cartao_id: string | null; compra_id: string | null }[]),
+    ...previstas.map((p) => ({
+      categoria_id: p.categoria_id ?? null,
+      valor_centavos: p.valor_centavos,
+      tipo: p.tipo,
+      cartao_id: p.cartao_id,
+      compra_id: p.compra_id ?? null,
+    })),
+  ];
+  // Receitas e fixos do orçamento que ainda não aconteceram (mês atual em diante). Sem os dados do
+  // mês não dá para saber o que já aconteceu: melhor não prever do que contar em dobro.
+  const doOrcamento: LancamentoLinha[] =
+    todosMeses || mes < mesDe(dataHoje) || resumoR.error
+      ? []
+      : previstosDoOrcamento({
+          categorias,
+          orcado: orcadoPorMes((orcR.data ?? []) as Orc[]).get(mes) ?? new Map(),
+          lancamentos: doMes,
+        }).map(({ categoria, centavos }) => ({
+          id: `orcamento:${categoria.id}`,
+          descricao: categoria.nome,
+          valor_centavos: centavos,
+          data: `${mes}-01`,
+          tipo: "normal",
+          conta_id: null,
+          cartao_id: null,
+          fatura_cartao_id: null,
+          vencimento_fatura: null,
+          fatura_manual: false,
+          parcela_numero: null,
+          parcela_total: null,
+          categoria_id: categoria.id,
+          prevista: true,
+          doOrcamento: true,
+        }));
+  const gastos = gastosPorGrupo(doMes, doOrcamento, porId);
+  const maiorGasto = Math.max(1, ...gastos.map((g) => g.valor + g.previsto));
+  const previstasDoFiltro = [...doOrcamento, ...previstas].filter((p) =>
     filtro === "sem" ? !p.categoria_id : doFiltro.length ? doFiltro.includes(p.categoria_id ?? "") : true,
   );
-  const lancamentos = [...lancR.data, ...previstasDoFiltro]
+  const lancamentos = [...previstasDoFiltro, ...lancR.data]
     .filter((l) => combinaBusca(l.descricao, busca) && combinaTipo(l, tipoFiltro))
     .sort((a, b) => (a.data < b.data ? 1 : a.data > b.data ? -1 : 0));
   const filtrando = !!filtro || busca.trim() !== "" || tipoFiltro !== "todas";
@@ -151,7 +184,10 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
   const cartoes = (cartoesR.data ?? []) as { id: string; nome: string }[];
   const nome = new Map([...contas, ...cartoes].map((c) => [c.id, c.nome]));
 
-  const { entradas, saidas } = resumo(lancamentos);
+  // Topo: o que já está lançado e, ao lado, como o mês deve fechar com os previstos do orçamento.
+  const { entradas, saidas } = resumo(lancamentos.filter((l) => !l.doOrcamento));
+  const nPrevistos = lancamentos.filter((l) => l.doOrcamento).length;
+  const previsto = nPrevistos ? resumo(lancamentos) : null;
   // Soma do filtro: o que entra no resultado (sem transferências e pagamentos de fatura).
   const lote = categorias.length > 0; // seleção em lote serve para trocar categoria
   const somaFiltro = lancamentos.filter(contaNoResultado).reduce((s, l) => s + Number(l.valor_centavos), 0);
@@ -188,10 +224,12 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
               <p className="text-lg font-bold text-emerald-600 tabular-nums sm:text-xl dark:text-emerald-400">
                 +{formatarReais(entradas)}
               </p>
+              {previsto && <PrevistoNoMes centavos={previsto.entradas} />}
             </div>
             <div className={divisoria}>
               <p className="mb-1 text-xs font-medium text-muted-foreground">Saídas</p>
               <p className="text-lg font-bold text-rose-500 tabular-nums sm:text-xl">{formatarReais(saidas)}</p>
+              {previsto && <PrevistoNoMes centavos={previsto.saidas} />}
             </div>
             <div className={divisoria}>
               <p className="mb-1 text-xs font-medium text-muted-foreground">Resultado</p>
@@ -199,11 +237,14 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
                 {resultado > 0 ? "+" : ""}
                 {formatarReais(resultado)}
               </p>
+              {previsto && <PrevistoNoMes centavos={previsto.resultado} />}
             </div>
           </div>
           <p className="mt-3 border-t border-border pt-3 text-xs text-muted-foreground">
             Regime de caixa: compras no cartão contam no mês do vencimento da fatura. Pagamentos de fatura e
             transferências aparecem na conta, mas não entram em entradas e saídas.
+            {previsto &&
+              " Previsto = o que já está lançado + receitas e fixos do orçamento que ainda não aconteceram (sem os gastos variáveis e sem o aporte)."}
           </p>
         </div>
 
@@ -222,10 +263,16 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
                         <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: g.cor }} />
                         <span className={cn("truncate group-hover:text-primary", g.id === "sem" && "text-amber-600")}>{g.nome}</span>
                       </span>
-                      <span className="shrink-0 tabular-nums">{formatarReais(g.valor)}</span>
+                      <span className="shrink-0 tabular-nums">
+                        {g.previsto > 0 && (
+                          <span className="me-2 text-xs text-muted-foreground">+ {formatarReais(g.previsto)} previstos</span>
+                        )}
+                        {formatarReais(g.valor)}
+                      </span>
                     </span>
-                    <span className="mt-1 block h-1 overflow-hidden rounded-full bg-muted">
+                    <span className="mt-1 flex h-1 overflow-hidden rounded-full bg-muted">
                       <span className="block h-full rounded-full" style={{ width: `${(g.valor / maiorGasto) * 100}%`, backgroundColor: g.cor }} />
+                      <span className="block h-full opacity-35" style={{ width: `${(g.previsto / maiorGasto) * 100}%`, backgroundColor: g.cor }} />
                     </span>
                   </Link>
                 </li>
@@ -313,7 +360,8 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
             <div className="flex min-w-0 items-center gap-3">
               <p className="text-sm font-semibold">{todosMeses ? "Resultado da busca" : "Lançamentos do mês"}</p>
               <span className="text-xs text-muted-foreground tabular-nums">
-                {lancamentos.length} {lancamentos.length === 1 ? "lançamento" : "lançamentos"}
+                {lancamentos.length - nPrevistos} {lancamentos.length - nPrevistos === 1 ? "lançamento" : "lançamentos"}
+                {nPrevistos > 0 && ` + ${nPrevistos} ${nPrevistos === 1 ? "previsto" : "previstos"} do orçamento`}
                 {todosMeses && " · todos os meses"}
               </span>
             </div>
@@ -343,7 +391,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
                 <tr className="border-b border-border text-xs text-muted-foreground">
                   {lote && (
                     <th className="w-10 py-3 ps-5 text-start font-medium">
-                      <CaixaTodos ids={lancamentos.map((l) => l.id)} />
+                      <CaixaTodos ids={lancamentos.filter((l) => !l.doOrcamento).map((l) => l.id)} />
                     </th>
                   )}
                   <th className={cn("hidden w-28 py-3 text-start font-medium sm:table-cell", lote ? "ps-2" : "ps-5")}>Data</th>
@@ -361,10 +409,14 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
                     key={l.id}
                     l={l}
                     mes={mes}
-                    selecao={lote ? <CaixaLinha id={l.id} descricao={l.descricao} /> : null}
-                    onde={nome.get(l.conta_id ?? l.cartao_id ?? "") ?? ""}
+                    selecao={!lote ? null : l.doOrcamento ? <span /> : <CaixaLinha id={l.id} descricao={l.descricao} />}
+                    onde={l.doOrcamento ? "Orçamento do mês" : (nome.get(l.conta_id ?? l.cartao_id ?? "") ?? "")}
                     categoria={
-                      categorias.length > 0 ? (
+                      l.doOrcamento ? (
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {nomeCompleto(porId.get(l.categoria_id!)!, porId)}
+                        </span>
+                      ) : categorias.length > 0 ? (
                         <CategoriaRapida
                           key={`${l.id}-${l.categoria_id ?? ""}`}
                           id={l.id}
@@ -394,23 +446,40 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
   );
 }
 
-/** Gasto do mês por grupo (parcelas incluídas; estorno abate). Sem categoria vira "sem". */
+function PrevistoNoMes({ centavos }: { centavos: number }) {
+  return (
+    <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+      previsto {centavos > 0 ? "+" : ""}
+      {formatarReais(centavos)}
+    </p>
+  );
+}
+
+/**
+ * Gasto do mês por grupo (parcelas incluídas; estorno abate). Sem categoria vira "sem".
+ * `previsto`: fixos do orçamento que ainda não aconteceram.
+ */
 function gastosPorGrupo(
   linhas: { categoria_id: string | null; valor_centavos: number; tipo: string; cartao_id: string | null }[],
+  previstos: LancamentoLinha[],
   porId: Map<string, Categoria>,
 ) {
-  const soma = new Map<string, { id: string; nome: string; cor: string; valor: number }>();
-  for (const l of linhas) {
+  const soma = new Map<string, { id: string; nome: string; cor: string; valor: number; previsto: number }>();
+  const todas = [
+    ...linhas.map((l) => ({ ...l, campo: "valor" as const })),
+    ...previstos.map((l) => ({ ...l, categoria_id: l.categoria_id ?? null, campo: "previsto" as const })),
+  ];
+  for (const l of todas) {
     const v = Number(l.valor_centavos);
     const c = l.categoria_id ? porId.get(l.categoria_id) : undefined;
     if (c?.tipo === "receita" || (!c && v > 0 && !l.cartao_id)) continue;
     const grupo = c ? (c.grupo_id ? porId.get(c.grupo_id) ?? c : c) : null;
     const id = grupo?.id ?? "sem";
-    const atual = soma.get(id) ?? { id, nome: grupo?.nome ?? "Sem categoria", cor: grupo?.cor ?? "#f59e0b", valor: 0 };
-    atual.valor -= v;
+    const atual = soma.get(id) ?? { id, nome: grupo?.nome ?? "Sem categoria", cor: grupo?.cor ?? "#f59e0b", valor: 0, previsto: 0 };
+    atual[l.campo] -= v;
     soma.set(id, atual);
   }
-  return [...soma.values()].filter((g) => g.valor > 0).sort((a, b) => b.valor - a.valor);
+  return [...soma.values()].filter((g) => g.valor + g.previsto > 0).sort((a, b) => b.valor + b.previsto - a.valor - a.previsto);
 }
 
 /** Cor do grupo da categoria (subcategoria usa a cor do grupo). */
@@ -449,7 +518,7 @@ function Linha({
     <tr className={cn("relative border-b border-border transition-colors last:border-0 hover:bg-muted", l.prevista && "bg-muted/30")}>
       {selecao && <td className="py-2.5 ps-5">{selecao}</td>}
       <td className={cn("hidden py-2.5 text-muted-foreground tabular-nums sm:table-cell", selecao ? "ps-2" : "ps-5")}>
-        {dataBr(l.data)}
+        {l.doOrcamento ? dataBr(l.data).slice(3) : dataBr(l.data)}
       </td>
       <td className={cn("max-w-0 py-2.5 sm:ps-2", selecao ? "ps-2" : "ps-5")}>
         <div className="flex items-center gap-3">
@@ -460,7 +529,11 @@ function Linha({
             {l.prevista ? (
               <span
                 className="block truncate leading-tight font-semibold text-foreground/70"
-                title="Parcela prevista: o banco lança quando a fatura fechar"
+                title={
+                  l.doOrcamento
+                    ? "Previsto no orçamento: some quando o lançamento real entrar nesta categoria"
+                    : "Parcela prevista: o banco lança quando a fatura fechar"
+                }
               >
                 {l.descricao}
               </span>
@@ -473,7 +546,7 @@ function Linha({
               </Link>
             )}
             <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-              <span className="truncate text-xs text-muted-foreground sm:hidden">{dataBr(l.data)} ·</span>
+              <span className="truncate text-xs text-muted-foreground sm:hidden">{l.doOrcamento ? dataBr(l.data).slice(3) : dataBr(l.data)} ·</span>
               <span className="truncate text-xs text-muted-foreground lg:hidden">{onde}</span>
               {!categoria && nomeCategoria && <span className="truncate text-xs text-muted-foreground">· {nomeCategoria}</span>}
               {l.parcela_total && (
