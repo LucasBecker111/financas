@@ -27,6 +27,42 @@ export type FaturaComSituacao = FaturaLinha & {
   faltaPropriaCentavos: number;
 };
 
+/**
+ * Soma às faturas as parcelas previstas (que o banco ainda não lançou). Fatura futura que ainda
+ * não existe no banco é criada, como aberta, se o cartão já tem alguma fatura (de onde vem o nome).
+ */
+export function comPrevistas(
+  linhas: FaturaLinha[],
+  previstas: { cartao_id: string; vencimento: string; mes_caixa: string; valor_centavos: number }[],
+): FaturaLinha[] {
+  const chave = (f: { cartao_id: string; vencimento: string }) => `${f.cartao_id}|${f.vencimento}`;
+  const r = new Map(linhas.map((f) => [chave(f), { ...f, total_centavos: Number(f.total_centavos) }]));
+  const somar = (cartao: string, p: (typeof previstas)[number], valor: number) => {
+    const k = chave({ cartao_id: cartao, vencimento: p.vencimento });
+    const modelo = linhas.find((f) => f.cartao_id === cartao);
+    if (!r.has(k) && modelo) {
+      r.set(k, {
+        ...modelo,
+        fechamento: p.vencimento, // só para a situação: futura = aberta
+        vencimento: p.vencimento,
+        mes_caixa: p.mes_caixa,
+        total_centavos: 0,
+        pago_centavos: 0,
+        lancamentos: 0,
+      });
+    }
+    const f = r.get(k);
+    if (f) f.total_centavos += valor;
+    return f;
+  };
+  for (const p of previstas) {
+    const f = somar(p.cartao_id, p, p.valor_centavos);
+    // Adicional: quem mostra o valor a pagar é a fatura do titular, então ela precisa existir.
+    if (f?.titular_id) somar(f.titular_id, p, 0);
+  }
+  return [...r.values()].sort((a, b) => a.vencimento.localeCompare(b.vencimento));
+}
+
 export function comSituacao(f: FaturaLinha, hoje: string): FaturaComSituacao {
   return comSituacaoGrupo([f], hoje)[0];
 }

@@ -106,7 +106,8 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento/mes">, "sea
               <p className="max-w-xl text-xs text-muted-foreground">
                 O valor de cada categoria é o gasto <strong>novo</strong> do mês. Parcelas de compras já feitas entram
                 sozinhas na visão do ano, no bloco dos cartões. <strong>Fixo</strong> é valor certo todo mês (aluguel,
-                assinaturas); <strong>Variável</strong> é o limite para gastar (mercado, ifood). “Normalmente” é a média à vista
+                assinaturas); <strong>Fixo, 1 conta</strong> vem de uma vez só (luz, condomínio): quando chega, o previsto
+                zera, mesmo se o valor for menor; <strong>Variável</strong> é o limite para gastar (mercado, ifood). “Normalmente” é a média à vista
                 dos últimos 6 meses.
               </p>
               <div className="flex flex-wrap gap-2">
@@ -270,13 +271,14 @@ function LinhaCategoria({ categoria: c, cor, mes, dados }: { categoria: Categori
       {!receita && (
         <select
           name={`f:${c.id}`}
-          defaultValue={c.fixa ? "fixa" : "variavel"}
+          defaultValue={!c.fixa ? "variavel" : c.conta_unica ? "unica" : "fixa"}
           aria-label={`${c.nome}: fixo ou variável`}
-          title="Fixo: valor previsto todo mês (aluguel, assinaturas). Variável: limite para gastar (mercado, ifood)."
-          className="h-8 w-28 shrink-0 cursor-pointer rounded-md border border-input bg-transparent px-1.5 text-xs outline-none focus-visible:border-ring dark:bg-input/30"
+          title="Variável: limite para gastar (mercado, ifood). Fixo: valor previsto todo mês; se vier menos, a diferença continua prevista. Fixo, 1 conta: vem numa conta só (luz, aluguel); quando ela chega, o previsto zera."
+          className="h-8 w-32 shrink-0 cursor-pointer rounded-md border border-input bg-transparent px-1.5 text-xs outline-none focus-visible:border-ring dark:bg-input/30"
         >
           <option value="variavel">Variável</option>
           <option value="fixa">Fixo</option>
+          <option value="unica">Fixo, 1 conta</option>
         </select>
       )}
 

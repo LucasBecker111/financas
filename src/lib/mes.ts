@@ -1,7 +1,7 @@
 // Tela Mês: quanto ainda dá para gastar no mês das faturas que estou formando agora.
 //
-//   ainda posso gastar = receitas previstas − aporte (meta)
-//                        − fixos (maior entre previsto e já consumido)
+//   ainda posso gastar = receitas previstas − aporte (a meta, até o que sobra: aporteQueCabe)
+//                        − fixos (maior entre previsto e já consumido; conta única que já chegou: o consumido)
 //                        − variáveis já consumidos − parcelas − gastos sem categoria
 //
 // É igual à soma das sobras das categorias variáveis (limite − consumido) mais o
@@ -11,7 +11,7 @@
 // Parcelas; a de categoria de despesa com orçamento no mês gasta esse orçamento
 // (soma na categoria) e no bloco aparece marcada "no orçamento", sem somar de novo.
 import { contaNoResultado } from "./lancamentos.ts";
-import { arvore, folhas, type Categoria } from "./categorias.ts";
+import { arvore, comprometidoDaCategoria, folhas, type Categoria } from "./categorias.ts";
 import { somarMeses } from "./datas.ts";
 
 /** Dia em que as compras do mês passam a cair na fatura do mês seguinte (cartão principal). */
@@ -44,13 +44,13 @@ export type LinhaCategoria = {
   previsto: number; // limite (variável) ou valor previsto (fixa)
   consumido: number;
   sobra: number; // variável: previsto − consumido; fixa: 0 (já reservado)
+  reservado: number; // fixa: quanto compromete no mês (comprometidoDaCategoria); variável: 0
   fixa?: boolean; // fixo/variável é só uma classificação: a linha fica no seu grupo
 };
 
 export type BlocoGrupo = LinhaCategoria & {
   cor: string | null;
   subs: LinhaCategoria[];
-  reservado: number; // fixos do grupo: maior entre previsto e consumido
 };
 
 export type Parcela = {
@@ -78,7 +78,8 @@ export type ParcelasDaCategoria = {
 export type VisaoDoMes = {
   receitas: number; // previstas (ou recebidas, se maior)
   receitasRecebidas: number;
-  aporte: number;
+  aporte: number; // o que cabe no mês (aporteQueCabe)
+  metaAporte: number;
   fixos: { previsto: number; consumido: number; comprometido: number; grupos: BlocoGrupo[] };
   variaveis: BlocoGrupo[];
   /** Cada grupo com todas as subcategorias (fixas e variáveis juntas), para a tela. */
@@ -89,6 +90,9 @@ export type VisaoDoMes = {
   livre: number; // receitas − aporte − fixos − limites variáveis − parcelas − sem categoria
   disponivel: number; // livre + soma das sobras variáveis
 };
+
+/** O aporte só sai do que sobra: mês que passou da receita não tem aporte; sobra menor, aporte menor. */
+export const aporteQueCabe = (meta: number, sobra: number) => Math.min(meta, Math.max(0, sobra));
 
 const somaDe = <T>(xs: T[], f: (x: T) => number) => xs.reduce((s, x) => s + f(x), 0);
 
@@ -148,7 +152,15 @@ export function visaoDoMes(p: {
   const linha = (c: Categoria): LinhaCategoria => {
     const previsto = p.orcado.get(c.id) ?? 0;
     const consumido = consumo.get(c.id) ?? 0;
-    return { id: c.id, nome: c.nome, previsto, consumido, sobra: c.fixa ? 0 : previsto - consumido, fixa: !!c.fixa };
+    return {
+      id: c.id,
+      nome: c.nome,
+      previsto,
+      consumido,
+      sobra: c.fixa ? 0 : previsto - consumido,
+      reservado: c.fixa ? comprometidoDaCategoria(c, previsto, consumido) : 0,
+      fixa: !!c.fixa,
+    };
   };
   const bloco = (g: Categoria, subs: LinhaCategoria[]): BlocoGrupo => ({
     id: g.id,
@@ -158,7 +170,7 @@ export function visaoDoMes(p: {
     previsto: somaDe(subs, (s) => s.previsto),
     consumido: somaDe(subs, (s) => s.consumido),
     sobra: somaDe(subs, (s) => s.sobra),
-    reservado: somaDe(subs, (s) => (s.fixa ? Math.max(s.previsto, s.consumido) : 0)),
+    reservado: somaDe(subs, (s) => s.reservado),
   });
 
   const fixos: BlocoGrupo[] = [];
@@ -170,7 +182,7 @@ export function visaoDoMes(p: {
     const vari = itens.filter((c) => !c.fixa).map(linha);
     // Lançado direto num grupo que tem subcategorias: conta como variável sem limite.
     const direto = g.subcategorias.length ? (consumo.get(g.id) ?? 0) : 0;
-    if (direto) vari.push({ id: g.id, nome: `${g.nome} (sem subcategoria)`, previsto: 0, consumido: direto, sobra: -direto });
+    if (direto) vari.push({ id: g.id, nome: `${g.nome} (sem subcategoria)`, previsto: 0, consumido: direto, sobra: -direto, reservado: 0 });
     if (fix.length) fixos.push(bloco(g, fix));
     if (vari.length) variaveis.push(bloco(g, vari));
     // Na tela, a ordem das subcategorias é a do cadastro (fixas e variáveis misturadas).
@@ -181,16 +193,19 @@ export function visaoDoMes(p: {
 
   const fixoPrevisto = somaDe(fixos, (g) => g.previsto);
   const fixoConsumido = somaDe(fixos, (g) => g.consumido);
-  const fixoComprometido = somaDe(fixos, (g) => somaDe(g.subs, (s) => Math.max(s.previsto, s.consumido)));
+  const fixoComprometido = somaDe(fixos, (g) => g.reservado);
   const limites = somaDe(variaveis, (g) => g.previsto);
   const totalParcelas = somaDe(parcelas, (x) => (x.noOrcamento ? 0 : x.valor));
-  const livre = receitas - p.meta - fixoComprometido - limites - totalParcelas - semCategoria;
+  const consumidoVariaveis = somaDe(variaveis, (g) => g.consumido);
+  const aporte = aporteQueCabe(p.meta, receitas - fixoComprometido - consumidoVariaveis - totalParcelas - semCategoria);
+  const livre = receitas - aporte - fixoComprometido - limites - totalParcelas - semCategoria;
   const disponivel = livre + somaDe(variaveis, (g) => g.sobra);
 
   return {
     receitas,
     receitasRecebidas,
-    aporte: p.meta,
+    aporte,
+    metaAporte: p.meta,
     fixos: { previsto: fixoPrevisto, consumido: fixoConsumido, comprometido: fixoComprometido, grupos: fixos },
     variaveis,
     grupos,
@@ -262,7 +277,7 @@ export function composicaoDoMes(v: VisaoDoMes) {
 export function restanteDoMes(v: VisaoDoMes) {
   return {
     receitas: Math.max(0, v.receitas - v.receitasRecebidas),
-    fixos: somaDe(v.fixos.grupos, (g) => somaDe(g.subs, (s) => Math.max(0, s.previsto - s.consumido))),
+    fixos: somaDe(v.fixos.grupos, (g) => somaDe(g.subs, (s) => Math.max(0, s.reservado - s.consumido))),
   };
 }
 
@@ -272,11 +287,19 @@ export function comprometidoNoMes(v: VisaoDoMes): number {
 }
 
 /**
- * O mês seguinte está coberto? Saldo previsto no fim do mês atual contra as saídas
- * já previstas do mês seguinte.
+ * Saldo previsto das contas, mês a mês: cada mês começa com o saldo em que o anterior fecha.
+ * Mês que fecha no negativo é coberto pela reserva (`cobrir`): o seguinte começa em zero.
+ * Aporte: até o que sobra (`aporteQueCabe`).
+ * No primeiro (o atual), receitas e saídas são só o que ainda falta, a partir do saldo de hoje.
  */
-export function cobertura(saldoPrevistoFim: number, saidasProximoMes: number) {
-  const sobra = saldoPrevistoFim - saidasProximoMes;
-  const percentual = saidasProximoMes > 0 ? Math.round((saldoPrevistoFim / saidasProximoMes) * 100) : null;
-  return { sobra, percentual, coberto: sobra >= 0 };
+export function previsaoDeSaldo(saldoHoje: number, meses: { receitas: number; saidas: number; meta: number }[]) {
+  let saldo = saldoHoje;
+  return meses.map((m) => {
+    const inicio = saldo;
+    const antesDoAporte = inicio + m.receitas - m.saidas;
+    const aporte = aporteQueCabe(m.meta, antesDoAporte);
+    const fim = antesDoAporte - aporte;
+    saldo = Math.max(0, fim);
+    return { ...m, inicio, antesDoAporte, aporte, fim, cobrir: Math.max(0, -fim) };
+  });
 }

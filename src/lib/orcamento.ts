@@ -9,7 +9,7 @@
 // - Meses passados: realizado. Mês atual e futuros: o maior entre previsto e realizado.
 import { contaNoResultado } from "./lancamentos.ts";
 import { somarMeses } from "./datas.ts";
-import { arvore, type Categoria, type TipoCategoria } from "./categorias.ts";
+import { arvore, comprometidoDaCategoria, type Categoria, type TipoCategoria } from "./categorias.ts";
 
 export type LancOrc = {
   valor_centavos: number;
@@ -190,10 +190,15 @@ export function situacaoDoMes(mes: string, mesAtual: string, mesAte: string = me
   return mes < mesAtual ? "realizado" : mes <= mesAte ? "atual" : "previsto";
 }
 
-/** Valor do mês numa categoria: realizado no passado; depois, o maior entre previsto e realizado. */
-export function valorDoMes(situacao: Situacao, realizado: number, orcado: number | undefined): number {
+/**
+ * Valor do mês numa categoria: realizado no passado; depois, o que ela compromete
+ * (comprometidoDaCategoria). Despesa variável em mês em andamento: só o que já foi gasto, para
+ * o saldo mostrar o que ainda dá para poupar (mesma conta das telas Mês e Lançamentos).
+ */
+export function valorDoMes(situacao: Situacao, realizado: number, orcado: number | undefined, categoria?: Categoria): number {
   if (situacao === "realizado") return realizado;
-  return Math.max(realizado, orcado ?? 0);
+  if (situacao === "atual" && categoria?.tipo === "despesa" && !categoria.fixa) return realizado;
+  return comprometidoDaCategoria(categoria, orcado ?? 0, realizado);
 }
 
 export type LinhaAno = {
@@ -204,7 +209,7 @@ export type LinhaAno = {
   subs: LinhaAno[];
   /** Bloco Parcelas: parte de cada mês que já conta no orçamento da categoria (não soma de novo). */
   noOrcamento?: number[];
-  /** Despesa variável em mês em andamento: quanto já foi gasto e quanto está previsto (o valor é o maior). */
+  /** Despesa variável em mês em andamento: quanto já foi gasto (o que soma) e quanto está previsto. */
   andamento?: ({ real: number; previsto: number } | null)[];
 };
 
@@ -234,8 +239,9 @@ export function visaoDoAno(p: {
   const orc = orcadoPorMes(p.orcamentos);
   const real = realizadoAVista(p.lancamentos, tipoDe, orc);
 
+  const porId = new Map(p.categorias.map((c) => [c.id, c]));
   const valores = (chave: string) =>
-    meses.map(({ mes, situacao }) => valorDoMes(situacao, real.get(mes)?.get(chave) ?? 0, orc.get(mes)?.get(chave)));
+    meses.map(({ mes, situacao }) => valorDoMes(situacao, real.get(mes)?.get(chave) ?? 0, orc.get(mes)?.get(chave), porId.get(chave)));
 
   // Variável em mês em andamento: o que já foi gasto e o previsto, para a tela mostrar os dois.
   const andamento = (chave: string) =>
@@ -255,7 +261,14 @@ export function visaoDoAno(p: {
         ...(tipo === "despesa" && !s.fixa ? { andamento: andamento(s.id) } : {}),
       }));
       const proprio = valores(g.id); // lançado direto no grupo
-      return { id: g.id, nome: g.nome, cor: g.cor, valores: subs.reduce((t, s) => soma(t, s.valores), proprio), subs };
+      return {
+        id: g.id,
+        nome: g.nome,
+        cor: g.cor,
+        valores: subs.reduce((t, s) => soma(t, s.valores), proprio),
+        subs,
+        ...(tipo === "despesa" && !g.fixa && !subs.length ? { andamento: andamento(g.id) } : {}),
+      };
     });
     const sem = valores(tipo === "despesa" ? SEM_DESPESA : SEM_RECEITA);
     if (sem.some((v) => v !== 0)) {

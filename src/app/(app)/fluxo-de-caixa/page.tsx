@@ -15,7 +15,7 @@ import { AvisoConfig } from "../../aviso-config";
 import { Cabecalho, CartaoPainel, LinkCartao, Mensagens, SeletorDeMes, Selo, tituloDoMes } from "@/components/comum";
 import { cn } from "@/lib/utils";
 import { GraficoSaldo } from "../grafico-saldo";
-import { CoberturaEAPagar } from "./cobertura";
+import { PrevisaoEAPagar } from "./previsao";
 
 export default function FluxoDeCaixa(props: PageProps<"/fluxo-de-caixa">) {
   return (
@@ -78,7 +78,7 @@ async function Painel({ searchParams }: Pick<PageProps<"/fluxo-de-caixa">, "sear
       />
       <div className="space-y-5">
         <Mensagens erro={sp.erro} ok={sp.ok} />
-        <CoberturaEAPagar supabase={supabase} />
+        {mes >= mesAtual && <PrevisaoEAPagar supabase={supabase} mes={mes} />}
 
         {/* Visão geral: saldo disponível, contas e os números do mês */}
         <div className="@container rounded-xl border border-border bg-card px-5 pt-5 pb-4 shadow-sm">

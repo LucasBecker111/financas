@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { comSituacao, comSituacaoGrupo, type FaturaLinha } from "./faturas.ts";
+import { comPrevistas, comSituacao, comSituacaoGrupo, type FaturaLinha } from "./faturas.ts";
 
 const f = (cartao: string, total: number, pago: number, titular: string | null = null): FaturaLinha => ({
   cartao_id: cartao,
@@ -55,5 +55,25 @@ describe("faturas com cartão adicional", () => {
     assert.equal(r.situacao, "atrasada");
     assert.equal(r.faltaCentavos, 6000);
     assert.equal(r.devidoCentavos, 10000);
+  });
+});
+
+describe("faturas com as parcelas previstas", () => {
+  const p = (cartao_id: string, mes: string, valor_centavos: number) => ({ cartao_id, vencimento: `${mes}-05`, mes_caixa: `${mes}-01`, valor_centavos });
+  const linhas = [f("caixa", -15000, 0), f("deborah", -5000, 0, "caixa")];
+  const aPagar = (previstas: ReturnType<typeof p>[], mes: string) =>
+    comSituacaoGrupo(comPrevistas(linhas, previstas), "2026-11-20")
+      .filter((x) => x.vencimento.startsWith(mes))
+      .map((x) => [x.cartao_id, x.situacao, x.devidoCentavos]);
+
+  it("soma na fatura que já existe e cria a futura", () => {
+    const previstas = [p("caixa", "2026-12", -1000), p("caixa", "2027-01", -700), p("caixa", "2027-01", -300)];
+    assert.deepEqual(aPagar(previstas, "2026-12"), [["caixa", "aberta", 21000], ["deborah", "aberta", 0]]);
+    assert.deepEqual(aPagar(previstas, "2027-01"), [["caixa", "aberta", 1000]]);
+    assert.equal(linhas[0].total_centavos, -15000); // não altera a entrada
+  });
+
+  it("mês futuro só com parcela do adicional: o valor aparece no titular", () => {
+    assert.deepEqual(aPagar([p("deborah", "2027-02", -900)], "2027-02"), [["deborah", "aberta", 0], ["caixa", "aberta", 900]]);
   });
 });

@@ -31,6 +31,20 @@ describe("previstos do orçamento", () => {
     assert.equal(falta([l(-409000, "aluguel", { tipo: "transferencia" }), l(2500000, null)]).length, 3);
   });
 
+  it("conta única: quando chega, o previsto zera, maior ou menor; e a tela Mês dá o mesmo", () => {
+    const cats = categorias.map((c) => (c.id === "luz" ? { ...c, conta_unica: true } : c));
+    const orc = new Map([["luz", 18000]]);
+    for (const [valor, falta] of [[null, 18000], [15000, 0], [21000, 0]] as const) {
+      const lancamentos = valor ? [l(-valor, "luz")] : [];
+      const p = previstosDoOrcamento({ categorias: cats, orcado: orc, lancamentos });
+      assert.equal(p.reduce((s, x) => s - x.centavos, 0), falta);
+      const v = visaoDoMes({ mes: "2027-01", categorias: cats, orcado: orc, meta: 0, lancamentos });
+      assert.equal(restanteDoMes(v).fixos, falta);
+      assert.equal(v.fixos.comprometido, valor ?? 18000);
+      assert.equal(v.disponivel, -(valor ?? 18000));
+    }
+  });
+
   it("dá o mesmo total que a tela Mês", () => {
     const lancamentos = [l(-10000, "luz"), l(-5000, "luz", { compra_id: "x" }), l(1000000, "salario"), l(-7000, "mercado")];
     const r = restanteDoMes(visaoDoMes({ mes: "2027-01", categorias, orcado, meta: 0, lancamentos }));

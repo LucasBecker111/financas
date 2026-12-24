@@ -52,6 +52,15 @@ describe("orçamento", () => {
     assert.equal(valorDoMes("atual", 100, 500), 500);
     assert.equal(valorDoMes("atual", 700, 500), 700);
     assert.equal(valorDoMes("previsto", 0, undefined), 0);
+    // Despesa variável em andamento: só o já gasto; no mês futuro, o orçado; receita, a prevista.
+    assert.equal(valorDoMes("atual", 100, 500, categorias[2]), 100);
+    assert.equal(valorDoMes("previsto", 100, 500, categorias[2]), 500);
+    assert.equal(valorDoMes("atual", 100, 500, categorias[4]), 500);
+    // Fixa de conta única: a conta que chegou vale no lugar do previsto, mesmo menor.
+    const luz = { ...categorias[1], fixa: true, conta_unica: true };
+    assert.equal(valorDoMes("atual", 100, 500, luz), 100);
+    assert.equal(valorDoMes("atual", 0, 500, luz), 500);
+    assert.equal(valorDoMes("atual", 100, 500, { ...luz, conta_unica: false }), 500);
   });
 
   it("média dos últimos meses fechados, só desde o primeiro mês com dados", () => {
@@ -88,7 +97,7 @@ describe("orçamento", () => {
     assert.deepEqual(v.meses.slice(0, 3).map((m) => m.situacao), ["realizado", "atual", "previsto"]);
 
     const casa = v.despesas.find((d) => d.id === "casa")!;
-    assert.deepEqual(casa.valores.slice(0, 3), [480000, 50000, 420000]);
+    assert.deepEqual(casa.valores.slice(0, 3), [480000, 20000, 420000]);
     assert.deepEqual(casa.subs.map((s) => s.nome), ["Aluguel", "Mercado"]);
     // Parcelas por grupo → subcategoria da compra; sem categoria por último; não entram em Casa.
     assert.deepEqual(
@@ -100,9 +109,9 @@ describe("orçamento", () => {
     );
 
     assert.deepEqual(v.totais.receitas.slice(0, 4), [2545600, 2545600, 2545600, 0]);
-    assert.deepEqual(v.totais.despesas.slice(0, 4), [610000, 50000, 520000, 0]);
-    assert.deepEqual(v.totais.saldo.slice(0, 3), [1935600, 2495600, 2025600]);
-    assert.equal(v.totais.acumulado[2], 1935600 + 2495600 + 2025600);
+    assert.deepEqual(v.totais.despesas.slice(0, 4), [610000, 20000, 520000, 0]);
+    assert.deepEqual(v.totais.saldo.slice(0, 3), [1935600, 2525600, 2025600]);
+    assert.equal(v.totais.acumulado[2], 1935600 + 2525600 + 2025600);
   });
   it("parcela de categoria com orçamento no mês gasta o orçamento e não soma de novo no bloco", () => {
     const v = visaoDoAno({
@@ -143,7 +152,8 @@ describe("orçamento", () => {
     assert.deepEqual(v.meses.slice(0, 2).map((m) => m.situacao), ["atual", "previsto"]);
     const casa = v.despesas.find((d) => d.id === "casa")!;
     const mercado = casa.subs.find((s) => s.id === "mercado")!;
-    assert.equal(mercado.valores[0], 150000); // a conta continua: o maior entre previsto e realizado
+    assert.equal(mercado.valores[0], 40000); // soma só o já gasto
+    assert.equal(casa.valores[0], 40000 + 420000); // fixo: o previsto até a conta chegar inteira
     assert.deepEqual(mercado.andamento?.slice(0, 2), [{ real: 40000, previsto: 150000 }, null]);
     assert.equal(casa.subs.find((s) => s.id === "aluguel")!.andamento, undefined); // fixo: só o valor
   });

@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Categoria } from "./categorias.ts";
-import { cobertura, composicaoDoMes, comprometidoNoMes, mesPadrao, restanteDoMes, visaoDoMes, type LancMes } from "./mes.ts";
+import { composicaoDoMes, comprometidoNoMes, mesPadrao, previsaoDeSaldo, restanteDoMes, visaoDoMes, type LancMes } from "./mes.ts";
 
 const cat = (id: string, tipo: "despesa" | "receita", grupo_id: string | null = null, fixa = false): Categoria => ({
   id, nome: id, tipo, grupo_id, cor: null, ordem: 0, ativa: true, fixa,
@@ -177,8 +177,15 @@ describe("tela Mês", () => {
     assert.equal(k.receitas - k.aporte - k.fixos - k.limites - k.parcelas - k.semCategoria, c.livre);
     assert.equal(c.passou, 0);
 
-    // Passou da receita: nada para gastar e quanto passou.
-    const apertado = composicaoDoMes(visaoDoMes({ mes: "2027-01", categorias, orcado, meta: 2400000, lancamentos: [] }));
+    // Meta maior que a sobra: o aporte é só o que sobra, e não há nada para gastar.
+    const cheio = composicaoDoMes(visaoDoMes({ mes: "2027-01", categorias, orcado, meta: 2400000, lancamentos: [] }));
+    assert.deepEqual([cheio.aporte, cheio.aindaPossoGastar, cheio.passou], [2500000 - 420000, 0, 0]);
+
+    // Passou da receita: sem aporte, nada para gastar e quanto passou.
+    const vApertado = visaoDoMes({ mes: "2027-01", categorias, orcado, meta: 500000, lancamentos: [l(-2200000, "mercado")] });
+    assert.deepEqual([vApertado.aporte, vApertado.metaAporte, vApertado.disponivel], [0, 500000, -120000]);
+    const apertado = composicaoDoMes(vApertado);
+    assert.equal(apertado.passou, 120000);
     assert.equal(apertado.aindaPossoGastar, 0);
     assert.equal(apertado.gasto + apertado.fixosAPagar + apertado.aporte - apertado.passou, apertado.receitas);
   });
@@ -199,10 +206,20 @@ describe("tela Mês", () => {
     assert.deepEqual(restanteDoMes(v), { receitas: 0, fixos: 420000 });
   });
 
-  it("comprometido no mês e cobertura", () => {
+  it("comprometido no mês e previsão de saldo encadeada", () => {
     const v = visaoDoMes({ mes: "2027-01", categorias, orcado, meta: 0, lancamentos: [l(-10000, "mercado")] });
     assert.equal(comprometidoNoMes(v), 420000 + 10000);
-    assert.deepEqual(cobertura(943680, 897880), { sobra: 45800, percentual: 105, coberto: true });
-    assert.equal(cobertura(100, 0).percentual, null);
+    const [dez, jan, fev, mar] = previsaoDeSaldo(626981, [
+      { receitas: 0, saidas: 0, meta: 0 },
+      { receitas: 2589012, saidas: 3352235, meta: 500000 },
+      { receitas: 2545649, saidas: 1000000, meta: 500000 },
+      { receitas: 0, saidas: 845649, meta: 500000 },
+    ]);
+    assert.equal(dez.fim, 626981);
+    // Fecha no negativo: sem aporte, a reserva cobre e o mês seguinte começa em zero.
+    assert.deepEqual([jan.inicio, jan.aporte, jan.fim, jan.cobrir], [626981, 0, -136242, 136242]);
+    assert.deepEqual([fev.inicio, fev.aporte, fev.fim, fev.cobrir], [0, 500000, 1045649, 0]);
+    // Sobra menor que a meta: o aporte é só o que sobrou.
+    assert.deepEqual([mar.antesDoAporte, mar.aporte, mar.fim, mar.cobrir], [200000, 200000, 0, 0]);
   });
 });

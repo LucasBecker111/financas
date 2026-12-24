@@ -1,7 +1,7 @@
 // Previstos do orçamento na tela Lançamentos: receitas e despesas fixas orçadas que ainda não
-// aconteceram no mês. Mesma conta da tela Mês (maior entre previsto e realizado, por categoria):
+// aconteceram no mês. Mesma conta da tela Mês (comprometidoDaCategoria):
 // o lançamento real abate o previsto da categoria dele. Variáveis ficam fora (são limite).
-import { folhas, type Categoria } from "./categorias.ts";
+import { comprometidoDaCategoria, folhas, type Categoria } from "./categorias.ts";
 import { contaNoResultado, normalizar } from "./lancamentos.ts";
 
 /** Quanto falta entrar (positivo) ou sair (negativo) por categoria. `lancamentos`: só os do mês. */
@@ -23,7 +23,8 @@ export function previstosDoOrcamento(p: {
     .map((categoria) => {
       const sinal = categoria.tipo === "receita" ? 1 : -1;
       const orcado = p.orcado.get(categoria.id) ?? 0;
-      const falta = orcado > 0 ? Math.max(0, orcado - sinal * (real.get(categoria.id) ?? 0)) : 0;
+      const realizado = sinal * (real.get(categoria.id) ?? 0);
+      const falta = orcado > 0 ? comprometidoDaCategoria(categoria, orcado, realizado) - realizado : 0;
       return { categoria, centavos: falta ? sinal * falta : 0 };
     })
     .filter((x) => x.centavos !== 0);

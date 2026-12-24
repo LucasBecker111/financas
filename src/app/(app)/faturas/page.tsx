@@ -8,11 +8,11 @@ import { supabaseEnv } from "@/lib/supabase/env";
 import { exigirUsuario } from "@/lib/supabase/acesso";
 import { dataBr, ehMes, hoje, somarMeses } from "@/lib/datas";
 import { formatarReais } from "@/lib/dinheiro";
-import { buscarTudo } from "@/lib/contas";
 import { faturaComVencimentoEm, faturaDaCompra } from "@/lib/fatura";
 import { COLUNAS_FATURA, comSituacaoGrupo, type FaturaLinha } from "@/lib/faturas";
 import { COLUNAS_LANCAMENTO, type LancamentoLinha } from "@/lib/lancamentos";
-import { parcelasPrevistas, previstoPorMes, type ParcelaConhecida } from "@/lib/parcelas-previstas";
+import { previstoPorMes } from "@/lib/parcelas-previstas";
+import { carregarPrevistas } from "@/lib/parcelas-previstas-dados";
 import { AvisoConfig } from "../../aviso-config";
 import { Cabecalho, Etiqueta, Mensagens, Selo, tituloDoMes } from "@/components/comum";
 import { cn } from "@/lib/utils";
@@ -83,29 +83,20 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/faturas">, "searchPar
   const adicionais = cartoes.filter((c) => c.titular_id === cartao.id);
   const titular = cartao.titular_id ? cartoes.find((c) => c.id === cartao.titular_id) : undefined;
 
-  const [faturasR, parcelas] = await Promise.all([
+  const [faturasR, todasPrevistas] = await Promise.all([
     supabase
       .from("faturas")
       .select(COLUNAS_FATURA)
       .or(`cartao_id.eq.${grupoId},titular_id.eq.${grupoId}`)
       .order("vencimento"),
-    buscarTudo<ParcelaConhecida>((de, ate) =>
-      supabase
-        .from("lancamentos")
-        .select("id, compra_id, cartao_id, descricao, data, parcela_numero, parcela_total, valor_centavos, vencimento_fatura")
-        .eq("cartao_id", cartao.id)
-        .not("compra_id", "is", null)
-        .order("id")
-        .range(de, ate),
-    ),
+    carregarPrevistas(supabase, dataHoje),
   ]);
   const faturasDoGrupo = comSituacaoGrupo((faturasR.data ?? []) as FaturaLinha[], dataHoje);
   const faturas = faturasDoGrupo.filter((f) => f.cartao_id === cartao.id);
   // Fatura do banco (titular + adicionais) por vencimento, para mostrar no titular e no adicional.
   const totalDoBanco = new Map<string, number>();
   for (const f of faturasDoGrupo) totalDoBanco.set(f.vencimento, (totalDoBanco.get(f.vencimento) ?? 0) - f.total_centavos);
-  // Prevê só da fatura que ainda não fechou em diante.
-  const previstas = parcelasPrevistas(parcelas, new Map([[cartao.id, regra]]), faturaDaCompra(dataHoje, regra).mesCaixa);
+  const previstas = todasPrevistas.filter((p) => p.cartao_id === cartao.id);
   const porMesPrevisto = previstoPorMes(previstas);
   const faturaDoMes = new Map(faturas.map((f) => [f.vencimento.slice(0, 7), f]));
 
@@ -330,7 +321,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/faturas">, "searchPar
               href={`/faturas/${cartao.id}/${vencimento}`}
               className="col-span-2 flex items-center justify-start gap-1.5 self-center text-xs font-medium text-primary hover:underline sm:col-span-1 sm:justify-end"
             >
-              <ReceiptTextIcon className="size-3.5" /> Pagamentos e detalhes
+              <ReceiptTextIcon className="size-3.5" /> {real.situacao === "aberta" ? "Pagamentos e detalhes" : "Pagamentos e conferência com o banco"}
             </Link>
           )}
         </div>
@@ -391,7 +382,8 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/faturas">, "searchPar
 
       <p className="text-[11px] text-muted-foreground">
         Parcelas previstas: o banco só informa as parcelas já lançadas; as que faltam são projetadas a partir da última
-        parcela conhecida de cada compra, com o mesmo valor. Quando a parcela real chega, ela substitui a prevista.
+        parcela conhecida de cada compra, com o mesmo valor. Quando a parcela real chega, ela substitui a prevista; as da fatura fechada ficam até o banco
+        informar o total oficial.
       </p>
     </div>
   );

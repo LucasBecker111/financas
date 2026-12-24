@@ -154,6 +154,16 @@ describe("categorias e orçamentos", () => {
     });
   });
 
+  it("conta única: começa desmarcada e só o dono muda", async () => {
+    const ler = () =>
+      comoUsuario(db, USUARIO_A, () => db.query<{ conta_unica: boolean }>(`select conta_unica from categorias where id = $1`, [aluguel]));
+    assert.equal((await ler()).rows[0].conta_unica, false);
+    await comoUsuario(db, USUARIO_B, () => db.query(`update categorias set conta_unica = true where id = $1`, [aluguel]));
+    assert.equal((await ler()).rows[0].conta_unica, false);
+    await comoUsuario(db, USUARIO_A, () => db.query(`update categorias set conta_unica = true where id = $1`, [aluguel]));
+    assert.equal((await ler()).rows[0].conta_unica, true);
+  });
+
   it("apagar o grupo apaga subcategorias e orçamentos delas", async () => {
     await comoUsuario(db, USUARIO_A, async () => {
       await db.query(`delete from categorias where id = $1`, [moradia]);

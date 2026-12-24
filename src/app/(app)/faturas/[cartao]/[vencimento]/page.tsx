@@ -14,6 +14,7 @@ import { Cabecalho, CartaoPainel, Campo, Etiqueta, Mensagens, Selo, botao, campo
 import { formatarReais } from "@/lib/dinheiro";
 import { cn } from "@/lib/utils";
 import { pagarFatura } from "../../acoes";
+import { ConferenciaComBanco } from "../../conferencia";
 
 export default function Pagina(props: PageProps<"/faturas/[cartao]/[vencimento]">) {
   return (
@@ -190,6 +191,9 @@ async function Conteudo({
           </div>
 
           <div className="space-y-5 lg:col-span-5">
+            {fatura.situacao !== "aberta" && (
+              <ConferenciaComBanco supabase={supabase} titularId={grupoId} mes={vencimento.slice(0, 7)} hoje={dataHoje} />
+            )}
             {cartao.titular_id ? (
               <CartaoPainel titulo="Pagamento">
                 <p className="text-sm text-muted-foreground">

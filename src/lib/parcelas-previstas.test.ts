@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { parcelasPrevistas, previstoPorMes, type ParcelaConhecida } from "./parcelas-previstas.ts";
+import { parcelasPrevistas, previstoPorMes, primeiraFaturaPrevista, type ParcelaConhecida } from "./parcelas-previstas.ts";
 
 const cartoes = new Map([["santander", { diaFechamento: 3, diaVencimento: 10 }]]);
 
@@ -72,6 +72,26 @@ describe("parcelas previstas", () => {
     assert.deepEqual(r, []); // 6..10 cairiam de jun a out/2026
     const r2 = parcelasPrevistas([p(5, "2026-10-10", { parcela_total: 10 })], cartoes, "2027-01");
     assert.deepEqual(r2.map((x) => x.numero), [8, 9, 10]);
+  });
+
+  it("duas compras na mesma loja, com as mesmas parcelas e fatura, são previstas as duas", () => {
+    const loja = { parcela_total: 2, descricao: "LOJA" };
+    const r = parcelasPrevistas(
+      [p(1, "2026-12-10", { ...loja, compra_id: "x", valor_centavos: -100 }), p(1, "2026-12-10", { ...loja, compra_id: "y", valor_centavos: -300 })],
+      cartoes,
+    );
+    assert.deepEqual(r.map((x) => x.valor_centavos), [-100, -300]);
+  });
+
+  it("fatura fechada continua recebendo previstas até o banco publicar a oficial", () => {
+    const caixa = { diaFechamento: 25, diaVencimento: 5 };
+    const antes = new Set(["2026-11", "2026-12"]);
+    assert.equal(primeiraFaturaPrevista("2026-12-25", caixa, antes), "2027-01"); // ainda aberta
+    assert.equal(primeiraFaturaPrevista("2026-12-26", caixa, antes), "2027-01"); // fechou, não publicada
+    assert.equal(primeiraFaturaPrevista("2026-12-28", caixa, new Set([...antes, "2027-01"])), "2027-02");
+    // Sem informação do banco: até o vencimento.
+    assert.equal(primeiraFaturaPrevista("2027-01-05", caixa, null), "2027-01");
+    assert.equal(primeiraFaturaPrevista("2027-01-06", caixa, null), "2027-02");
   });
 
   it("cartão desconhecido é ignorado", () => {

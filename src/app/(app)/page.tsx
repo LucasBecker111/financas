@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, CreditCardIcon, LockIcon, RefreshCwIcon, TagIcon, WalletIcon } from "lucide-react";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { exigirUsuario } from "@/lib/supabase/acesso";
-import { ehMes, hoje, saudacao, somarMeses } from "@/lib/datas";
+import { ehMes, hoje, saudacao } from "@/lib/datas";
 import { formatarReais } from "@/lib/dinheiro";
 import { buscarTudo } from "@/lib/contas";
 import { arvore, COLUNAS_CATEGORIA, type Categoria } from "@/lib/categorias";
@@ -13,8 +13,7 @@ import { orcadoPorMes, type Orc } from "@/lib/orcamento";
 import { composicaoDoMes, mesPadrao, visaoDoMes, type BlocoGrupo, type LancMes, type LinhaCategoria } from "@/lib/mes";
 import { moverParaGrupo, subirOuDescer } from "./categorias/acoes";
 import { LinkAtualizar } from "./sincronizacao";
-import { faturaDaCompra } from "@/lib/fatura";
-import { parcelasPrevistas, type ParcelaConhecida } from "@/lib/parcelas-previstas";
+import { carregarPrevistas } from "@/lib/parcelas-previstas-dados";
 import { AvisoConfig } from "../aviso-config";
 import { Cabecalho, Mensagens, SeletorDeMes, botaoSecundario, tituloDoMes } from "@/components/comum";
 import { cn } from "@/lib/utils";
@@ -44,16 +43,8 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
     supabase.from("categorias").select(COLUNAS_CATEGORIA),
     supabase.from("orcamentos").select("categoria_id, mes, valor_centavos").eq("mes", `${mes}-01`),
     supabase.from("metas").select("economia_centavos").eq("mes", `${mes}-01`).maybeSingle(),
-    supabase.from("cartoes").select("id, nome, dia_fechamento, dia_vencimento"),
-    buscarTudo<ParcelaConhecida>((i, f) =>
-      supabase
-        .from("lancamentos")
-        .select("id, compra_id, cartao_id, descricao, data, parcela_numero, parcela_total, valor_centavos, vencimento_fatura, categoria_id")
-        .not("compra_id", "is", null)
-        .gte("vencimento_fatura", `${somarMeses(mes, -24)}-01`)
-        .order("id")
-        .range(i, f),
-    ),
+    supabase.from("cartoes").select("id, nome"),
+    carregarPrevistas(supabase, hoje()),
     supabase.from("conexoes").select("sincronizado_em"),
   ]).catch((e: Error) => e);
 
@@ -68,20 +59,11 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
       </>
     );
   }
-  const [lancamentosDoMes, catR, orcR, metaR, cartoesR, parcelasConhecidas, conexoesR] = dados;
+  const [lancamentosDoMes, catR, orcR, metaR, cartoesR, previstas, conexoesR] = dados;
   const datasSinc = ((conexoesR.data ?? []) as { sincronizado_em: string | null }[]).map((c) => c.sincronizado_em);
-  const cartoes = (cartoesR.data ?? []) as { id: string; nome: string; dia_fechamento: number; dia_vencimento: number }[];
+  const cartoes = (cartoesR.data ?? []) as { id: string; nome: string }[];
 
   // Parcelas futuras previstas (o banco só manda as já lançadas) que caem neste mês.
-  const dataHoje = hoje();
-  const previstas = cartoes.flatMap((c) => {
-    const regra = { diaFechamento: c.dia_fechamento, diaVencimento: c.dia_vencimento };
-    return parcelasPrevistas(
-      parcelasConhecidas.filter((l) => l.cartao_id === c.id),
-      new Map([[c.id, regra]]),
-      faturaDaCompra(dataHoje, regra).mesCaixa,
-    );
-  });
   const lancamentos: LancMes[] = [
     ...lancamentosDoMes,
     ...previstas
@@ -112,7 +94,7 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
     meta: Number(metaR.data?.economia_centavos ?? 0),
   });
   const nomeCartao = new Map(cartoes.map((c) => [c.id, c.nome]));
-  const semPlano = v.receitas === 0 && v.aporte === 0 && v.fixos.previsto === 0 && v.variaveis.every((g) => g.previsto === 0);
+  const semPlano = v.receitas === 0 && v.metaAporte === 0 && v.fixos.previsto === 0 && v.variaveis.every((g) => g.previsto === 0);
   const negativo = v.disponivel < 0;
   const configurar = `/orcamento/mes?mes=${mes}`;
   const organizando = sp.organizar === "1";
@@ -143,6 +125,13 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
             {formatarReais(Math.abs(v.disponivel))}
           </p>
           {!semPlano && <Composicao c={comp} />}
+          {v.aporte < v.metaAporte && (
+            <p className="mt-4 text-xs text-white/80">
+              {v.aporte > 0
+                ? `Aporte menor que a meta de ${formatarReais(v.metaAporte)}: é o que sobra no mês.`
+                : `Sem aporte neste mês (meta de ${formatarReais(v.metaAporte)}): não sobra receita.`}
+            </p>
+          )}
         </section>
 
         {semPlano && (
@@ -264,7 +253,7 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
               <span className={cn("text-sm font-bold tabular-nums", v.livre < 0 && "text-rose-500")}>{formatarReais(v.livre)}</span>
               <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
             </summary>
-            <ContaDoLivre c={comp} mes={mes} configurar={configurar} />
+            <ContaDoLivre c={comp} configurar={configurar} />
           </details>
           </>
           )}
@@ -358,7 +347,7 @@ function Linha({ linha: s, cor }: { linha: LinhaCategoria; cor: string | null })
         <Barra razao={razao} fixo={fixo} fina />
       </span>
       <span className="mt-0.5 block text-end text-[11px] text-muted-foreground tabular-nums">
-        {fixo ? "reservado" : <Sobra linha={s} />}
+        {!fixo ? <Sobra linha={s} /> : s.consumido > 0 && s.reservado <= s.consumido ? "pago" : "reservado"}
       </span>
     </li>
   );
@@ -492,12 +481,12 @@ function Composicao({ c }: { c: Comp }) {
 }
 
 /** A conta do "Livre", linha a linha. */
-function ContaDoLivre({ c, mes, configurar }: { c: Comp; mes: string; configurar: string }) {
+function ContaDoLivre({ c, configurar }: { c: Comp; configurar: string }) {
   const k = c.contaDoLivre;
   // A primeira linha soma; as outras saem dela.
   const linhas: [string, number][] = [
     ["Receitas previstas (ou recebidas, se maior)", k.receitas],
-    [`Aporte (meta de ${tituloDoMes(mes).toLowerCase()})`, k.aporte],
+    ["Aporte (a meta do mês, até o que sobra)", k.aporte],
     ["Fixos (previsto ou gasto, o maior)", k.fixos],
     ["Orçado nas variáveis (limites)", k.limites],
     ["Parcelas fora dos orçamentos", k.parcelas],

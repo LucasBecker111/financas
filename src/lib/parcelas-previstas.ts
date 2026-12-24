@@ -2,7 +2,7 @@
 // as que faltam são projetadas aqui, uma por fatura seguinte, com o valor da última parcela
 // conhecida. Quando a parcela real chega na sincronização, ela passa a ser a "última
 // conhecida" e a previsão daquele número some sozinha. Nada disso é gravado no banco.
-import { faturaComVencimentoEm, type Cartao } from "./fatura.ts";
+import { faturaComVencimentoEm, faturaDaCompra, type Cartao } from "./fatura.ts";
 import { somarMeses } from "./datas.ts";
 
 export type ParcelaConhecida = {
@@ -37,32 +37,48 @@ export type ParcelaPrevista = {
  * (vencimento da parcela − número). Alguns bancos mandam cada parcela com data própria
  * (ex.: anuidade), o que separaria a mesma série em várias compras.
  */
-function serie(l: ParcelaConhecida): string {
+export function serie(
+  l: Pick<ParcelaConhecida, "cartao_id" | "descricao" | "parcela_numero" | "parcela_total" | "vencimento_fatura">,
+): string {
   const inicio = somarMeses(l.vencimento_fatura!.slice(0, 7), -l.parcela_numero!);
   const desc = l.descricao.toUpperCase().replace(/\s+/g, " ").trim();
   return `${l.cartao_id}|${desc}|${l.parcela_total}|${inicio}`;
 }
 
 /**
+ * Primeira fatura ("YYYY-MM") que ainda recebe parcelas previstas. A que acabou de fechar continua
+ * recebendo até o banco publicar a fatura oficial (`publicadas`: meses já informados). Sem essa
+ * informação do cartão, até o vencimento.
+ */
+export function primeiraFaturaPrevista(hoje: string, cartao: Cartao, publicadas: Set<string> | null): string {
+  const aberta = faturaDaCompra(hoje, cartao).mesCaixa;
+  const fechada = faturaComVencimentoEm(somarMeses(aberta, -1), cartao);
+  const oficialChegou = publicadas?.size ? publicadas.has(fechada.mesCaixa) : hoje > fechada.vencimento;
+  return oficialChegou ? aberta : fechada.mesCaixa;
+}
+
+/**
  * Parcelas que faltam de cada série, nas faturas seguintes à última conhecida.
- * `aPartirDe` ("YYYY-MM"): só prevê faturas desse mês em diante (a que ainda não fechou);
- * parcela que não veio numa fatura já fechada não existiu.
+ * `aPartirDe` ("YYYY-MM"): só prevê faturas desse mês em diante (ver
+ * primeiraFaturaPrevista); parcela que não veio numa fatura já publicada não existiu.
+ * Mesmo número de parcela duas vezes na série = compras diferentes na mesma loja: prevê as duas.
  */
 export function parcelasPrevistas(
   lancamentos: ParcelaConhecida[],
   cartoes: Map<string, Cartao>,
   aPartirDe?: string,
 ): ParcelaPrevista[] {
-  const ultima = new Map<string, ParcelaConhecida>();
+  const ultimas = new Map<string, ParcelaConhecida[]>();
   for (const l of lancamentos) {
     if (!l.compra_id || !l.cartao_id || !l.parcela_numero || !l.parcela_total || !l.vencimento_fatura) continue;
     const chave = serie(l);
-    const atual = ultima.get(chave);
-    if (!atual || l.parcela_numero > (atual.parcela_numero ?? 0)) ultima.set(chave, l);
+    const atual = ultimas.get(chave)?.[0].parcela_numero ?? 0;
+    if (l.parcela_numero > atual) ultimas.set(chave, [l]);
+    else if (l.parcela_numero === atual) ultimas.get(chave)!.push(l);
   }
 
   const previstas: ParcelaPrevista[] = [];
-  for (const l of ultima.values()) {
+  for (const l of [...ultimas.values()].flat()) {
     const compra = l.compra_id!;
     const cartao = cartoes.get(l.cartao_id!);
     if (!cartao) continue;

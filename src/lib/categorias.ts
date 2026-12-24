@@ -13,11 +13,21 @@ export type Categoria = {
   ativa: boolean;
   /** Fixa (aluguel, assinaturas: previsto todo mês) ou variável (limite a gastar). */
   fixa?: boolean;
+  /** Fixa que vem numa conta só por mês (luz, aluguel): quando ela chega, o previsto zera. */
+  conta_unica?: boolean;
 };
+
+/**
+ * Quanto a categoria compromete no mês: o maior entre previsto e realizado. Na fixa de conta
+ * única, depois que a conta chega vale só o realizado, mesmo que seja menor que o previsto.
+ */
+export function comprometidoDaCategoria(c: Pick<Categoria, "fixa" | "conta_unica"> | undefined, previsto: number, realizado: number): number {
+  return c?.fixa && c.conta_unica && realizado > 0 ? realizado : Math.max(previsto, realizado);
+}
 
 export type Grupo = Categoria & { subcategorias: Categoria[] };
 
-export const COLUNAS_CATEGORIA = "id, nome, tipo, grupo_id, cor, ordem, ativa, fixa";
+export const COLUNAS_CATEGORIA = "id, nome, tipo, grupo_id, cor, ordem, ativa, fixa, conta_unica";
 
 /** Cores dos grupos, na ordem em que são criados (repetem depois da última). */
 export const CORES_GRUPO = [

@@ -59,14 +59,15 @@ export async function salvarOrcamento(mes: string, f: FormData) {
     if (r.error) voltar(pagina(mes), { erro: `Não foi possível salvar a meta: ${r.error.message}` });
   }
 
-  // Fixa ou variável (só as que mudaram).
-  const atuais = new Map(((data ?? []) as Categoria[]).map((c) => [c.id, !!c.fixa]));
+  // Variável, fixa ou fixa de conta única (só as que mudaram).
+  const tipoDaDespesa = (c: Categoria) => (!c.fixa ? "variavel" : c.conta_unica ? "unica" : "fixa");
+  const atuais = new Map(((data ?? []) as Categoria[]).map((c) => [c.id, tipoDaDespesa(c)]));
   for (const [campo, bruto] of f.entries()) {
     if (!campo.startsWith("f:")) continue;
     const id = campo.slice(2);
-    const fixa = bruto === "fixa";
-    if (!atuais.has(id) || atuais.get(id) === fixa) continue;
-    const { error } = await supabase.from("categorias").update({ fixa }).eq("id", id);
+    if (bruto !== "variavel" && bruto !== "fixa" && bruto !== "unica") continue;
+    if (!atuais.has(id) || atuais.get(id) === bruto) continue;
+    const { error } = await supabase.from("categorias").update({ fixa: bruto !== "variavel", conta_unica: bruto === "unica" }).eq("id", id);
     if (error) voltar(pagina(mes), { erro: `Não foi possível salvar fixo/variável: ${error.message}` });
   }
 

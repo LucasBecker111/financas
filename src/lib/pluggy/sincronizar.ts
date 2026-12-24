@@ -2,7 +2,10 @@
 // então a segurança por linha vale para tudo que é gravado. Regras no CLAUDE.md.
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { AJUSTE_DESDE, diferencas, ehDiferenca, idDaDiferenca, type LancDaFatura } from "../conferencia";
 import { buscarTudo } from "../contas";
+import { hoje } from "../datas";
+import { faturaComVencimentoEm } from "../fatura";
 import { categoriasHerdadas } from "../lancamentos";
 import { categoriasRecorrentes } from "../previstos-orcamento";
 import {
@@ -95,12 +98,12 @@ export async function sincronizarConexao(
     const nomeDoCartao = await nomeador(supabase, "cartoes");
     for (const acc of contasPluggy.filter((a) => a.type === "CREDIT")) {
       const faturas: PluggyFatura[] = await buscarFaturas(acc.id).catch(() => []);
-      const dias = diasDoCartao(faturas, acc);
-      const { data: existente } = await supabase
+      const { data: existente, error: eExistente } = await supabase
         .from("cartoes")
-        .select("id")
+        .select("dia_fechamento, dia_vencimento")
         .eq("pluggy_account_id", acc.id)
         .maybeSingle();
+      if (eExistente) throw new Error(`Cartão ${acc.name}: ${eExistente.message}`);
 
       const dados = {
         user_id: userId,
@@ -108,13 +111,13 @@ export async function sincronizarConexao(
         conexao_id: conexao.id,
         nome: nomeDoCartao(acc),
         limite_centavos: acc.creditData?.creditLimit != null ? centavos(acc.creditData.creditLimit) : null,
-        // Dias da última fatura do banco; sem informação, mantém os atuais (ou 1/10 num cartão novo).
-        ...(dias ?? (existente ? {} : { dia_fechamento: 1, dia_vencimento: 10 })),
+        // Cartão já cadastrado mantém os dias escolhidos pelo dono (o banco fecha cada mês num dia).
+        ...(existente ?? diasDoCartao(faturas, acc) ?? { dia_fechamento: 1, dia_vencimento: 10 }),
       };
       const { data: cartao, error } = await supabase
         .from("cartoes")
         .upsert(dados, { onConflict: "user_id,pluggy_account_id" })
-        .select("id")
+        .select("id, dia_fechamento, dia_vencimento")
         .single();
       if (error || !cartao) throw new Error(`Cartão ${dados.nome}: ${error?.message}`);
       resumo.cartoes++;
@@ -149,6 +152,7 @@ export async function sincronizarConexao(
       const r = await salvar(supabase, userId, { cartao_id: [cartao.id, ...porFinal.values()] }, linhas);
       resumo.importados += r.gravados;
       resumo.removidos += r.removidos;
+      await conferirComBanco(supabase, userId, cartao, [cartao.id, ...porFinal.values()], faturas, linhas);
     }
 
     // 2) Contas: pagamentos de fatura ligados aos cartões (deste e de outros bancos).
@@ -208,6 +212,80 @@ export async function sincronizarConexao(
     await supabase.from("conexoes").update({ erro: resumo.erro }).eq("id", conexao.id);
   }
   return resumo;
+}
+
+/**
+ * Guarda o total das faturas fechadas informado pelo banco e, se a soma dos lançamentos não bate,
+ * lança a diferença ("Diferença a conferir"), para a fatura fechar no valor do banco. A linha é
+ * recalculada a cada sincronização e some quando a conta fecha.
+ */
+async function conferirComBanco(
+  supabase: SupabaseClient,
+  userId: string,
+  cartao: { id: string; dia_fechamento: number; dia_vencimento: number },
+  grupo: string[],
+  doBanco: PluggyFatura[],
+  linhas: LinhaImportada[],
+) {
+  const regra = { diaFechamento: cartao.dia_fechamento, diaVencimento: cartao.dia_vencimento };
+  const porMes = new Map(
+    doBanco
+      .filter((f) => f.totalAmount != null)
+      .map((f) => {
+        const vencimento = dataLocal(f.dueDate);
+        const mes = vencimento.slice(0, 7);
+        // Com sinal: fatura com mais créditos que compras é negativa.
+        return [mes, { mes, vencimento, total_centavos: Math.round(f.totalAmount! * 100) }] as const;
+      })
+      // A fatura aberta ainda muda: só vale depois do fechamento.
+      .filter(([mes]) => faturaComVencimentoEm(mes, regra).fechamento < hoje()),
+  );
+  const fechadas = [...porMes.values()];
+  if (!fechadas.length) return;
+  const agora = new Date().toISOString();
+  const { error } = await supabase.from("faturas_banco").upsert(
+    fechadas.map((f) => ({ ...f, mes: `${f.mes}-01`, user_id: userId, cartao_id: cartao.id, atualizado_em: agora })),
+    { onConflict: "cartao_id,mes" },
+  );
+  // Tabela ainda não criada (migração pendente): a importação segue sem a conferência.
+  if (error && (error.code === "PGRST205" || error.code === "42P01")) return;
+  if (error) throw new Error(`Faturas do banco: ${error.message}`);
+
+  const conferir = fechadas.filter((f) => f.mes >= AJUSTE_DESDE);
+  if (!conferir.length) return;
+  const lancados = await buscarTudo<LancDaFatura>((de, ate) =>
+    supabase
+      .from("lancamentos")
+      .select("pluggy_transaction_id, valor_centavos, vencimento_fatura, fatura_manual")
+      .in("cartao_id", grupo)
+      .gte("vencimento_fatura", `${AJUSTE_DESDE}-01`)
+      .order("id")
+      .range(de, ate),
+  );
+  const mesNoBanco = new Map(linhas.map((l) => [l.pluggy_transaction_id, l.vencimento_fatura?.slice(0, 7) ?? null]));
+  const dif = diferencas(conferir, lancados, mesNoBanco);
+  const zeradas = conferir.filter((f) => !dif.get(f.mes)).map((f) => idDaDiferenca(cartao.id, f.mes));
+  const ajustes = conferir
+    .filter((f) => dif.get(f.mes))
+    .map((f) => ({
+      user_id: userId,
+      pluggy_transaction_id: idDaDiferenca(cartao.id, f.mes),
+      descricao: "Diferença a conferir com o banco",
+      valor_centavos: dif.get(f.mes)!,
+      data: faturaComVencimentoEm(f.mes, regra).fechamento,
+      tipo: dif.get(f.mes)! > 0 ? "estorno" : "normal",
+      cartao_id: cartao.id,
+      fatura_do_banco: true,
+      vencimento_fatura: f.vencimento,
+    }));
+  if (zeradas.length) {
+    const { error: e } = await supabase.from("lancamentos").delete().in("pluggy_transaction_id", zeradas);
+    if (e) throw new Error(`Diferença da fatura: ${e.message}`);
+  }
+  if (ajustes.length) {
+    const { error: e } = await supabase.from("lancamentos").upsert(ajustes, { onConflict: "user_id,pluggy_transaction_id" });
+    if (e) throw new Error(`Diferença da fatura: ${e.message}`);
+  }
 }
 
 /** Grava os investimentos da conexão e apaga os que o banco não lista mais. */
@@ -400,7 +478,9 @@ async function salvar(
   );
 
   const atuais = new Set(linhas.map((l) => l.pluggy_transaction_id));
-  const sumiram = existentes.filter((e) => !atuais.has(e.pluggy_transaction_id)).map((e) => e.id);
+  const sumiram = existentes
+    .filter((e) => !atuais.has(e.pluggy_transaction_id) && !ehDiferenca(e.pluggy_transaction_id))
+    .map((e) => e.id);
   for (let i = 0; i < sumiram.length; i += LOTE) {
     const { error: e } = await supabase.from("lancamentos").delete().in("id", sumiram.slice(i, i + LOTE));
     if (e) throw new Error(`Removendo lançamentos: ${e.message}`);

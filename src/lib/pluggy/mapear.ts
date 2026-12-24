@@ -70,7 +70,10 @@ function dia(data: string): number {
   return Number(data.slice(8, 10));
 }
 
-/** Dias de fechamento e vencimento do cartão, pela fatura mais recente do banco. */
+/**
+ * Dias de fechamento e vencimento de um cartão novo, pela fatura mais recente do banco. O dia em que
+ * o banco fecha já conta para a fatura seguinte: o último dia de compra (o nosso fechamento) é a véspera.
+ */
 export function diasDoCartao(
   faturas: PluggyFatura[],
   conta: Pick<PluggyConta, "creditData">,
@@ -78,8 +81,10 @@ export function diasDoCartao(
   const ordenadas = [...faturas].sort((a, b) => b.dueDate.localeCompare(a.dueDate));
   const comFechamento = ordenadas.find((f) => f.billClosingDate);
   if (comFechamento?.billClosingDate) {
+    const vespera = new Date(`${dataLocal(comFechamento.billClosingDate)}T00:00:00Z`);
+    vespera.setUTCDate(vespera.getUTCDate() - 1);
     return {
-      dia_fechamento: dia(dataLocal(comFechamento.billClosingDate)),
+      dia_fechamento: vespera.getUTCDate(),
       dia_vencimento: dia(dataLocal(comFechamento.dueDate)),
     };
   }

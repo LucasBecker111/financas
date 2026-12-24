@@ -104,7 +104,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
               valor={economia}
               className={economia < 0 ? "text-rose-500" : "text-primary"}
               divisoria
-              nota="realizado + previsto até dezembro"
+              nota="realizado + previsto; mês em andamento, só o já gasto nas variáveis"
             />
             <Indicador
               rotulo="Economizado até agora"
@@ -192,8 +192,8 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
           parcelas de compras já feitas (inclusive as previstas, que o banco ainda não lançou) ficam no bloco Parcelas
           no cartão, pela categoria da compra; parcela de categoria com orçamento no mês gasta esse orçamento e aparece
           no bloco entre parênteses, sem somar de novo. Nos meses à frente vale o previsto, ou o
-          realizado quando já passou dele. Nos meses em andamento, as despesas variáveis mostram gasto/previsto (a conta
-          usa o maior). Pagamentos de fatura, transferências e aportes ficam de fora.
+          realizado quando já passou dele. Nos meses em andamento, as despesas variáveis mostram gasto/previsto e só o
+          gasto soma; salário e fixos entram pelo previsto até acontecerem. Pagamentos de fatura, transferências e aportes ficam de fora.
         </p>
       </div>
     </>
@@ -242,14 +242,14 @@ function Secao({ titulo, valores, meses, cor }: { titulo: string; valores: numbe
   );
 }
 
-const subsComValor = (l: LinhaAno) => l.subs.filter((s) => s.valores.some((x) => x !== 0));
+const subsComValor = (l: LinhaAno) => l.subs.filter((s) => s.valores.some((x) => x !== 0) || s.andamento?.some((a) => a && a.previsto > 0));
 
 function Linhas({ linha, meses, prefixo }: { linha: LinhaAno; meses: Meses; prefixo: string }) {
   const subs = subsComValor(linha);
   const grupo = subs.length ? `${prefixo}:${linha.id}` : null;
   return (
     <>
-      <Linha nome={linha.nome} cor={linha.cor} valores={linha.valores} noOrcamento={linha.noOrcamento} meses={meses} forte abre={grupo} />
+      <Linha nome={linha.nome} cor={linha.cor} valores={linha.valores} noOrcamento={linha.noOrcamento} andamento={linha.andamento} meses={meses} forte abre={grupo} />
       {subs.map((s) => (
         <Linha
           key={s.id}
@@ -389,7 +389,7 @@ function ValorDaCelula({ valor, andamento: a }: { valor: number; andamento: { re
     );
   }
   return (
-    <span title={`Já gasto ${formatarReais(a.real)} de ${formatarReais(a.previsto)} previstos (conta o previsto)`}>
+    <span title={`Já gasto ${formatarReais(a.real)} de ${formatarReais(a.previsto)} previstos (soma só o já gasto)`}>
       <span className="text-foreground">{a.real ? curto(a.real) : "0"}</span>
       <span className="text-[10px] text-muted-foreground">/{curto(a.previsto)}</span>
     </span>

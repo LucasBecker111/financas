@@ -159,7 +159,7 @@ describe("conta corrente", () => {
 });
 
 describe("dias do cartão", () => {
-  it("pela fatura mais recente com fechamento", () => {
+  it("pela fatura mais recente com fechamento (último dia de compra = véspera)", () => {
     assert.deepEqual(
       diasDoCartao(
         [
@@ -168,8 +168,12 @@ describe("dias do cartão", () => {
         ],
         {},
       ),
-      { dia_fechamento: 26, dia_vencimento: 5 },
+      { dia_fechamento: 25, dia_vencimento: 5 },
     );
+    assert.deepEqual(diasDoCartao([{ id: "1", dueDate: "2027-03-10", billClosingDate: "2027-03-01" }], {}), {
+      dia_fechamento: 28,
+      dia_vencimento: 10,
+    });
   });
   it("sem fechamento informado, estima 7 dias antes do vencimento", () => {
     assert.deepEqual(diasDoCartao([{ id: "1", dueDate: "2027-01-10" }], {}), {
