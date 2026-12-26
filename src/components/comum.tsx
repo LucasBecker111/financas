@@ -62,16 +62,16 @@ const botaoQuadrado =
 
 export const tituloDoMes = (mes: string) => nomeDoMes(mes).replace(/^./, (c) => c.toUpperCase());
 
-/** ‹ Mês › como no painel do Securo. `href(mes)` monta o link de cada mês; o do meio volta ao mês atual. */
-export function SeletorDeMes({ mes, href }: { mes: string; href: (mes: string) => string }) {
+/** ‹ Mês › como no painel do Securo. `href(mes)` monta o link de cada mês; o do meio volta ao mês `inicial` da tela (padrão: o atual). */
+export function SeletorDeMes({ mes, href, inicial = mesDe(hoje()) }: { mes: string; href: (mes: string) => string; inicial?: string }) {
   return (
     <div className="flex items-center gap-1">
       <Link href={href(somarMeses(mes, -1))} aria-label="Mês anterior" className={botaoQuadrado}>
         &#8249;
       </Link>
       <Link
-        href={href(mesDe(hoje()))}
-        title="Voltar para o mês atual"
+        href={href(inicial)}
+        title={`Voltar para ${nomeDoMes(inicial)}`}
         className="inline-flex min-w-[180px] items-center justify-center gap-2 rounded-lg border border-border bg-card px-3 py-1.5 text-sm text-foreground transition-all hover:bg-muted/50"
       >
         <CalendarIcon className="size-3.5 text-muted-foreground" />

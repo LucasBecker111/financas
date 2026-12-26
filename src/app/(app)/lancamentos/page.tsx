@@ -31,6 +31,7 @@ import {
 import { buscarTudo } from "@/lib/contas";
 import { carregarPrevistas } from "@/lib/parcelas-previstas-dados";
 import { cn } from "@/lib/utils";
+import { mesPadrao } from "@/lib/mes";
 import { orcadoPorMes, type Orc } from "@/lib/orcamento";
 import { previstosDoOrcamento } from "@/lib/previstos-orcamento";
 import { arvore, COLUNAS_CATEGORIA, nomeCompleto, type Categoria } from "@/lib/categorias";
@@ -57,7 +58,9 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
   if (!supabaseEnv()) return <AvisoConfig />;
   const { supabase } = await exigirUsuario();
   const dataHoje = hoje();
-  const mes = ehMes(sp.mes) ? sp.mes : mesDe(dataHoje);
+  // Abre no mês da tela Mês: o das compras feitas hoje no cartão.
+  const mesInicial = mesPadrao(dataHoje);
+  const mes = ehMes(sp.mes) ? sp.mes : mesInicial;
 
   const catR = await supabase.from("categorias").select(COLUNAS_CATEGORIA);
   const categorias = (catR.data ?? []) as Categoria[];
@@ -205,14 +208,15 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
     : null;
   const periodo = todosMeses ? "todos os meses" : tituloDoMes(mes);
   const resultado = entradas + saidas;
-  const dataPadrao = mesDe(dataHoje) === mes ? dataHoje : `${mes}-01`;
+  // Data sugerida: hoje, nos meses em andamento (a compra de hoje no cartão conta num mês à frente).
+  const dataPadrao = mes >= mesDe(dataHoje) && mes <= mesInicial ? dataHoje : `${mes}-01`;
 
   return (
     <>
       <Cabecalho
         secao="Lançamentos"
         titulo={tituloDoMes(mes)}
-        acao={<SeletorDeMes mes={mes} href={(m) => `/lancamentos?mes=${m}${extra}`} />}
+        acao={<SeletorDeMes mes={mes} inicial={mesInicial} href={(m) => `/lancamentos?mes=${m}${extra}`} />}
       />
       <div className="space-y-5">
         <Mensagens erro={sp.erro} ok={sp.ok} />
