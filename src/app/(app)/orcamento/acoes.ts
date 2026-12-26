@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { exigirUsuario, voltar } from "@/lib/supabase/acesso";
 import { lerValor } from "@/lib/dinheiro";
-import { ehMes, hoje, somarMeses } from "@/lib/datas";
+import { ehMes, hoje, mesDe, somarMeses } from "@/lib/datas";
 import { COLUNAS_CATEGORIA, folhas, type Categoria } from "@/lib/categorias";
 import { carregarDadosOrcamento } from "@/lib/orcamento-dados";
 import { mediaRecente, realizadoAVista } from "@/lib/orcamento";
@@ -82,6 +82,30 @@ export async function salvarOrcamento(mes: string, f: FormData) {
 
   revalidatePath("/", "layout");
   voltar(pagina(mes), { ok: "Orçamento salvo." });
+}
+
+/** Previsto de uma categoria num mês, direto da visão do ano. Vazio ou zero remove; "repetir" vale até dezembro. */
+export async function salvarPrevisto(p: { categoriaId: string; mes: string; valor: string; repetir: boolean }): Promise<{ erro?: string }> {
+  const { supabase, user } = await exigirUsuario();
+  if (!ehMes(p?.mes) || p.mes < mesDe(hoje())) return { erro: "Só dá para mudar o previsto do mês atual em diante." };
+  const texto = String(p.valor ?? "").trim();
+  const valor = texto ? lerValor(texto) : 0;
+  if (valor === null) return { erro: `Valor inválido: ${texto}. Use, por exemplo, 1.234,56.` };
+  const { data, error: erroLeitura } = await supabase.from("categorias").select(COLUNAS_CATEGORIA);
+  if (erroLeitura) return { erro: `Não foi possível salvar: ${erroLeitura.message}` };
+  if (!folhas((data ?? []) as Categoria[]).some((c) => c.id === p.categoriaId)) {
+    return { erro: "Essa categoria não recebe orçamento (tem subcategorias ou foi apagada)." };
+  }
+  const meses = (p.repetir === true ? ateDezembro(p.mes) : [p.mes]).map((m) => `${m}-01`);
+  const { error } = valor
+    ? await supabase.from("orcamentos").upsert(
+        meses.map((mes) => ({ user_id: user.id, categoria_id: p.categoriaId, mes, valor_centavos: valor })),
+        { onConflict: "user_id,categoria_id,mes" },
+      )
+    : await supabase.from("orcamentos").delete().eq("categoria_id", p.categoriaId).in("mes", meses);
+  if (error) return { erro: `Não foi possível salvar: ${error.message}` };
+  revalidatePath("/", "layout");
+  return {};
 }
 
 /** Preenche as categorias ainda sem valor neste mês com o valor do mês anterior. */

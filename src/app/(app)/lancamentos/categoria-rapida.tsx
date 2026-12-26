@@ -4,7 +4,8 @@
 import { useTransition } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { Grupo } from "@/lib/categorias";
-import { OpcoesCategoria } from "@/components/categorias";
+import { NOVA_CATEGORIA, OpcoesCategoria } from "@/components/categorias";
+import { useNovaCategoria } from "@/components/nova-categoria";
 import { cn } from "@/lib/utils";
 import { definirCategoria } from "./acoes";
 
@@ -20,6 +21,7 @@ export function CategoriaRapida({
   cor: string | null;
 }) {
   const [salvando, iniciar] = useTransition();
+  const novaCategoria = useNovaCategoria();
   return (
     <span className="relative z-10 flex min-w-0 items-center gap-1.5">
       <span
@@ -31,6 +33,11 @@ export function CategoriaRapida({
         defaultValue={categoriaId ?? ""}
         disabled={salvando}
         onChange={(e) => {
+          if (e.target.value === NOVA_CATEGORIA) {
+            e.target.value = categoriaId ?? "";
+            novaCategoria((nova) => iniciar(() => definirCategoria(id, nova)));
+            return;
+          }
           const valor = e.target.value || null;
           iniciar(() => definirCategoria(id, valor));
         }}
@@ -40,7 +47,7 @@ export function CategoriaRapida({
           salvando && "opacity-50",
         )}
       >
-        <OpcoesCategoria grupos={grupos} />
+        <OpcoesCategoria grupos={grupos} comNova />
       </select>
     </span>
   );

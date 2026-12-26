@@ -5,9 +5,10 @@ import { ChevronDownIcon, TagIcon } from "lucide-react";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { exigirUsuario } from "@/lib/supabase/acesso";
 import { arvore, COLUNAS_CATEGORIA, type Categoria, type Grupo, type TipoCategoria } from "@/lib/categorias";
+import { BotaoExcluirCategoria, JanelaCategoria } from "@/components/janela-categoria";
 import { AvisoConfig } from "../../aviso-config";
-import { Cabecalho, CartaoPainel, Campo, Mensagens, botao, botaoPerigo, botaoSecundario, campo } from "@/components/comum";
-import { criarCategoria, criarEmLote, editarCategoria, removerCategoria } from "./acoes";
+import { Cabecalho, CartaoPainel, Campo, Mensagens, botao, botaoSecundario, campo } from "@/components/comum";
+import { criarCategoria, criarEmLote, editarCategoria } from "./acoes";
 
 export default function Pagina(props: PageProps<"/categorias">) {
   return (
@@ -35,6 +36,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/categorias">, "search
       <Mensagens erro={erro} ok={ok} />
       {error && <Mensagens erro={`Não consegui ler as categorias: ${error.message}`} />}
 
+      <JanelaCategoria grupos={grupos}>
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         <div className="space-y-5 lg:col-span-7">
           {(["despesa", "receita"] as const).map((t) => (
@@ -124,11 +126,12 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/categorias">, "search
             </form>
           </CartaoPainel>
           <p className="px-1 text-xs text-muted-foreground">
-            Apagar uma categoria não apaga lançamentos: eles só ficam sem categoria. Apagar um grupo apaga as
-            subcategorias dele.
+            Excluir uma categoria não apaga lançamentos: eles ficam sem categoria ou passam para outra, como você
+            escolher. Excluir um grupo exclui as subcategorias dele.
           </p>
         </div>
       </div>
+      </JanelaCategoria>
     </div>
   );
 }
@@ -197,11 +200,7 @@ function Editar({ categoria, cor, ehGrupo = false }: { categoria: Categoria; cor
           )}
           <button className={botaoSecundario}>Salvar</button>
         </form>
-        <form action={removerCategoria.bind(null, categoria.id)}>
-          <button className={botaoPerigo} title={ehGrupo ? "Apaga o grupo e as subcategorias dele" : undefined}>
-            {ehGrupo ? "Apagar grupo" : "Apagar"}
-          </button>
-        </form>
+        <BotaoExcluirCategoria id={categoria.id}>{ehGrupo ? "Excluir grupo…" : "Excluir…"}</BotaoExcluirCategoria>
       </div>
     </details>
   );

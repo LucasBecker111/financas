@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type { Categoria } from "./categorias.ts";
 import {
   mediaRecente,
+  orcamentoSomado,
   parcelasNosOrcamentos,
   parcelasQueSomam,
   realizadoAVista,
@@ -156,5 +157,34 @@ describe("orçamento", () => {
     assert.equal(casa.valores[0], 40000 + 420000); // fixo: o previsto até a conta chegar inteira
     assert.deepEqual(mercado.andamento?.slice(0, 2), [{ real: 40000, previsto: 150000 }, null]);
     assert.equal(casa.subs.find((s) => s.id === "aluguel")!.andamento, undefined); // fixo: só o valor
+  });
+  it("orçamento antigo de um grupo que ganhou subcategorias não conta; as folhas trazem previsto e realizado", () => {
+    const v = visaoDoAno({
+      ano: 2027,
+      mesAtual: "2026-12",
+      categorias,
+      lancamentos: [l("2027-02", -5000, "casa"), l("2027-02", -7000, "mercado")],
+      orcamentos: [
+        { categoria_id: "casa", mes: "2027-02-01", valor_centavos: 90000 },
+        { categoria_id: "mercado", mes: "2027-02-01", valor_centavos: 20000 },
+      ],
+    });
+    const casa = v.despesas.find((d) => d.id === "casa")!;
+    assert.equal(casa.valores[1], 5000 + 20000);
+    assert.equal(casa.orcavel, undefined);
+    const mercado = casa.subs.find((s) => s.id === "mercado")!;
+    assert.deepEqual([mercado.orcavel?.previsto[1], mercado.orcavel?.realizado[1]], [20000, 7000]);
+  });
+});
+
+describe("orçamento ao excluir categoria", () => {
+  it("soma no destino mês a mês, só nos meses das excluídas", () => {
+    const o = (categoria_id: string, mes: string, valor_centavos: number) => ({ categoria_id, mes, valor_centavos });
+    const r = orcamentoSomado(
+      [o("luz", "2027-01-01", 100), o("gas", "2027-01-01", 50), o("luz", "2027-02-01", 100), o("casa", "2027-01-01", 1000), o("casa", "2027-03-01", 1000)],
+      ["luz", "gas"],
+      "casa",
+    );
+    assert.deepEqual(r, [o("casa", "2027-01-01", 1150), o("casa", "2027-02-01", 100)]);
   });
 });

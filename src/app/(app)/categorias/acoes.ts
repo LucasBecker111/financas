@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { exigirUsuario, voltar } from "@/lib/supabase/acesso";
-import { COLUNAS_CATEGORIA, corDoGrupo, lerLote, moverPara, reordenar, type Categoria, type TipoCategoria } from "@/lib/categorias";
+import { COLUNAS_CATEGORIA, corDoGrupo, lerLote, moverPara, novaCategoria, planoDeExclusao, reordenar, type Categoria, type TipoCategoria } from "@/lib/categorias";
+import { orcamentoSomado, type Orc } from "@/lib/orcamento";
 
 const PAGINA = "/categorias";
 
@@ -22,30 +23,31 @@ function mensagemDeErro(msg: string): string {
 
 const chave = (s: string) => s.trim().toLocaleLowerCase("pt-BR");
 
-export async function criarCategoria(f: FormData) {
+/** Cria categoria (`grupoId` null) ou subcategoria e devolve o id. Usada também pelo botão + de Lançamentos. */
+export async function criarClassificacao(p: {
+  nome: string;
+  tipo: TipoCategoria | null;
+  grupoId: string | null;
+}): Promise<{ id: string } | { erro: string }> {
   const { supabase } = await exigirUsuario();
-  const nome = texto(f, "nome");
-  const grupo_id = texto(f, "grupo_id") || null;
-  let tipo = tipoDe(f);
-  if (!nome) voltar(PAGINA, { erro: "Informe o nome da categoria." });
-
-  let cor: string | null = null;
-  let ordem = 0;
-  if (grupo_id) {
-    // Subcategoria herda o tipo do grupo.
-    const { data: grupo } = await supabase.from("categorias").select("tipo").eq("id", grupo_id).single();
-    if (!grupo) voltar(PAGINA, { erro: "Grupo não encontrado." });
-    tipo = grupo.tipo as TipoCategoria;
-  } else {
-    if (!tipo) voltar(PAGINA, { erro: "Escolha se é despesa ou receita." });
-    const { count } = await supabase.from("categorias").select("id", { count: "exact", head: true }).is("grupo_id", null);
-    ordem = count ?? 0;
-    cor = corDoGrupo(ordem);
-  }
-
-  const { error } = await supabase.from("categorias").insert({ nome, tipo, grupo_id, cor, ordem });
-  if (error) voltar(PAGINA, { erro: mensagemDeErro(error.message) });
+  const { data, error } = await supabase.from("categorias").select(COLUNAS_CATEGORIA);
+  if (error) return { erro: mensagemDeErro(error.message) };
+  const nova = novaCategoria((data ?? []) as Categoria[], {
+    nome: String(p?.nome ?? "").slice(0, 60),
+    tipo: p?.tipo === "despesa" || p?.tipo === "receita" ? p.tipo : null,
+    grupoId: p?.grupoId === null ? null : String(p?.grupoId ?? ""),
+  });
+  if ("erro" in nova) return nova;
+  const { data: criada, error: e } = await supabase.from("categorias").insert(nova).select("id").single();
+  if (e || !criada) return { erro: mensagemDeErro(e?.message ?? "sem resposta") };
   revalidatePath("/", "layout");
+  return { id: criada.id as string };
+}
+
+export async function criarCategoria(f: FormData) {
+  const nome = texto(f, "nome");
+  const r = await criarClassificacao({ nome, tipo: tipoDe(f), grupoId: texto(f, "grupo_id") || null });
+  if ("erro" in r) voltar(PAGINA, { erro: r.erro });
   voltar(PAGINA, { ok: `Categoria "${nome}" criada.` });
 }
 
@@ -92,25 +94,76 @@ export async function criarEmLote(f: FormData) {
   voltar(PAGINA, { ok: criadas ? `${criadas} categorias criadas.` : "Nada novo: essas categorias já existiam." });
 }
 
-export async function editarCategoria(id: string, f: FormData) {
+/** Muda o nome e, em grupo, a cor. */
+export async function salvarCategoria(p: { id: string; nome: string; cor: string | null }): Promise<{ erro?: string }> {
   const { supabase } = await exigirUsuario();
-  const nome = texto(f, "nome");
-  const cor = texto(f, "cor");
-  if (!nome) voltar(PAGINA, { erro: "Informe o nome da categoria." });
+  const nome = String(p?.nome ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+  if (!nome) return { erro: "Informe o nome da categoria." };
   const dados: { nome: string; cor?: string } = { nome };
-  if (/^#[0-9a-fA-F]{6}$/.test(cor)) dados.cor = cor;
-  const { error } = await supabase.from("categorias").update(dados).eq("id", id);
-  if (error) voltar(PAGINA, { erro: mensagemDeErro(error.message) });
+  if (p.cor && /^#[0-9a-fA-F]{6}$/.test(p.cor)) dados.cor = p.cor;
+  const { data, error } = await supabase.from("categorias").update(dados).eq("id", String(p.id)).select("id");
+  if (error) return { erro: mensagemDeErro(error.message) };
+  if (!data?.length) return { erro: "Categoria não encontrada. Ela pode já ter sido excluída." };
   revalidatePath("/", "layout");
-  voltar(PAGINA, { ok: `Categoria "${nome}" salva.` });
+  return {};
 }
 
-export async function removerCategoria(id: string) {
+export async function editarCategoria(id: string, f: FormData) {
+  const nome = texto(f, "nome");
+  const { erro } = await salvarCategoria({ id, nome, cor: texto(f, "cor") || null });
+  voltar(PAGINA, erro ? { erro } : { ok: `Categoria "${nome}" salva.` });
+}
+
+/** Quantos lançamentos e meses de orçamento a exclusão afeta (grupo: conta as subcategorias). */
+export async function impactoDaExclusao(id: string): Promise<{ lancamentos: number; meses: number } | { erro: string }> {
   const { supabase } = await exigirUsuario();
-  const { data, error } = await supabase.from("categorias").delete().eq("id", id).select("nome");
-  if (error) voltar(PAGINA, { erro: mensagemDeErro(error.message) });
+  const { data, error } = await supabase.from("categorias").select(COLUNAS_CATEGORIA);
+  if (error) return { erro: `Não foi possível conferir: ${error.message}` };
+  const plano = planoDeExclusao((data ?? []) as Categoria[], id, null);
+  if ("erro" in plano) return plano;
+  const [lanc, orc] = await Promise.all([
+    supabase.from("lancamentos").select("id", { count: "exact", head: true }).in("categoria_id", plano.ids),
+    supabase.from("orcamentos").select("mes").in("categoria_id", plano.ids),
+  ]);
+  const e = lanc.error ?? orc.error;
+  if (e) return { erro: `Não foi possível conferir: ${e.message}` };
+  return { lancamentos: lanc.count ?? 0, meses: new Set((orc.data ?? []).map((o) => o.mes)).size };
+}
+
+/**
+ * Exclui a categoria (e as subcategorias, se for grupo). Com `destino`, os lançamentos passam para ele
+ * antes e, se pedido, o orçamento é somado. Sem destino, o banco deixa os lançamentos sem categoria.
+ */
+export async function excluirCategoria(p: { id: string; destino: string | null; comOrcamento: boolean }): Promise<{ erro?: string }> {
+  const { supabase, user } = await exigirUsuario();
+  const { data, error } = await supabase.from("categorias").select(COLUNAS_CATEGORIA);
+  if (error) return { erro: `Não foi possível excluir: ${error.message}` };
+  const destino = p?.destino === null ? null : String(p?.destino ?? "");
+  const plano = planoDeExclusao((data ?? []) as Categoria[], String(p?.id), destino);
+  if ("erro" in plano) return plano;
+  const { ids } = plano;
+
+  if (destino !== null) {
+    const { error: e } = await supabase.from("lancamentos").update({ categoria_id: destino }).in("categoria_id", ids);
+    if (e) return { erro: `Nada foi excluído. Não consegui passar os lançamentos: ${e.message}` };
+    if (p.comOrcamento === true) {
+      const lidos = await supabase.from("orcamentos").select("categoria_id, mes, valor_centavos").in("categoria_id", [...ids, destino]);
+      if (lidos.error) return { erro: `Os lançamentos passaram, mas a categoria não foi excluída: ${lidos.error.message}` };
+      const somados = orcamentoSomado((lidos.data ?? []) as Orc[], ids, destino).map((o) => ({ ...o, user_id: user.id }));
+      if (somados.length) {
+        const r = await supabase.from("orcamentos").upsert(somados, { onConflict: "user_id,categoria_id,mes" });
+        if (r.error) return { erro: `Os lançamentos passaram, mas não consegui somar o orçamento: ${r.error.message}` };
+        // Já somado: sai logo daqui, para uma nova tentativa não somar de novo.
+        const apagado = await supabase.from("orcamentos").delete().in("categoria_id", ids);
+        if (apagado.error) return { erro: `O orçamento já foi somado, mas a categoria não foi excluída: ${apagado.error.message}` };
+      }
+    }
+  }
+
+  const { error: e } = await supabase.from("categorias").delete().eq("id", ids[0]);
+  if (e) return { erro: `Não foi possível excluir: ${e.message}` };
   revalidatePath("/", "layout");
-  voltar(PAGINA, { ok: data?.length ? `Categoria "${data[0].nome}" removida.` : "Categoria já tinha sido removida." });
+  return {};
 }
 
 /** Só aceita voltar para uma tela do próprio app. */

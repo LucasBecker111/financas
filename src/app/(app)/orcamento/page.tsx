@@ -9,10 +9,13 @@ import { hoje, mesDe, nomeDoMes } from "@/lib/datas";
 import { formatarReais } from "@/lib/dinheiro";
 import { carregarDadosOrcamento } from "@/lib/orcamento-dados";
 import { parcelasNosOrcamentos, parcelasQueSomam, visaoDoAno, type LinhaAno, type Situacao } from "@/lib/orcamento";
+import { arvore } from "@/lib/categorias";
+import { EditarCategoria, JanelaCategoria } from "@/components/janela-categoria";
 import { AvisoConfig } from "../../aviso-config";
 import { Cabecalho, Mensagens } from "@/components/comum";
 import { cn } from "@/lib/utils";
 import { Abas } from "./abas";
+import { CelulaPrevisto, EditorDoPrevisto } from "./editar-previsto";
 import { GruposRecolhiveis, LinhaDoGrupo, Seta } from "./grupos-recolhiveis";
 import { mesPadrao } from "@/lib/mes";
 
@@ -39,7 +42,8 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
   const { supabase } = await exigirUsuario();
   const mesAtual = mesDe(hoje());
   const anoPedido = Number(sp.ano);
-  const ano = Number.isInteger(anoPedido) && anoPedido >= 2000 && anoPedido <= 2100 ? anoPedido : Number(mesAtual.slice(0, 4));
+  // Sem ano escolhido, abre no ano do mês da tela Mês (em dezembro já é o seguinte).
+  const ano = Number.isInteger(anoPedido) && anoPedido >= 2000 && anoPedido <= 2100 ? anoPedido : Number(mesPadrao(hoje()).slice(0, 4));
   const mesDoAno = mesAtual.startsWith(String(ano)) ? mesAtual : `${ano}-01`;
 
   const cabecalho = (
@@ -75,14 +79,14 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
   // Em andamento: do mês atual até o da tela Mês (a fatura dele já está correndo).
   const v = visaoDoAno({ ano, mesAtual, mesAte: mesPadrao(hoje()), ...carregado });
   const somaAno = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
-  // Grupos que dá para abrir (têm subcategoria com valor), com o bloco no id: o mesmo grupo aparece em despesas e parcelas.
-  const idsComSubs = (
+  // Grupos que dá para abrir (têm subcategoria), com o bloco no id: o mesmo grupo aparece em despesas e parcelas.
+  const idsDosGrupos = (criterio: (l: LinhaAno) => boolean) => (
     [
       ["r", v.receitas],
       ["d", v.despesas],
       ["p", v.parcelas],
     ] as const
-  ).flatMap(([pre, ls]) => ls.filter((l) => subsComValor(l).length).map((l) => `${pre}:${l.id}`));
+  ).flatMap(([pre, ls]) => ls.filter(criterio).map((l) => `${pre}:${l.id}`));
   const receitasAno = somaAno(v.totais.receitas);
   const despesasAno = somaAno(v.totais.despesas);
   const economia = v.totais.acumulado[11];
@@ -131,7 +135,9 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
         )}
 
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
-          <GruposRecolhiveis ids={idsComSubs}>
+          <JanelaCategoria grupos={arvore(carregado.categorias)}>
+          <EditorDoPrevisto>
+          <GruposRecolhiveis ids={idsDosGrupos((l) => l.subs.length > 0)} comVazias={idsDosGrupos((l) => l.subs.some((s) => escondida(l, s)))}>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[1100px] border-separate border-spacing-0 text-xs tabular-nums">
               <thead>
@@ -186,9 +192,11 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
             </table>
           </div>
           </GruposRecolhiveis>
+          </EditorDoPrevisto>
+          </JanelaCategoria>
         </div>
         <p className="px-1 text-xs text-muted-foreground">
-          Regime de caixa: compras no cartão contam no mês do vencimento da fatura. Categorias mostram o gasto à vista;
+          Clique num valor previsto (do mês atual em diante) para mudar o orçamento, e no nome da categoria (ou no lápis) para renomear ou excluir. Regime de caixa: compras no cartão contam no mês do vencimento da fatura. Categorias mostram o gasto à vista;
           parcelas de compras já feitas (inclusive as previstas, que o banco ainda não lançou) ficam no bloco Parcelas
           no cartão, pela categoria da compra; parcela de categoria com orçamento no mês gasta esse orçamento e aparece
           no bloco entre parênteses, sem somar de novo. Nos meses à frente vale o previsto, ou o
@@ -242,14 +250,16 @@ function Secao({ titulo, valores, meses, cor }: { titulo: string; valores: numbe
   );
 }
 
-const subsComValor = (l: LinhaAno) => l.subs.filter((s) => s.valores.some((x) => x !== 0) || s.andamento?.some((a) => a && a.previsto > 0));
+const temValor = (s: LinhaAno) => s.valores.some((x) => x !== 0) || !!s.andamento?.some((a) => a && a.previsto > 0);
+/** Subcategoria sem valor no ano fica escondida; se todas do grupo estão assim, abrir o grupo mostra todas. */
+const escondida = (grupo: LinhaAno, s: LinhaAno) => !temValor(s) && grupo.subs.some(temValor);
 
 function Linhas({ linha, meses, prefixo }: { linha: LinhaAno; meses: Meses; prefixo: string }) {
-  const subs = subsComValor(linha);
+  const { subs } = linha;
   const grupo = subs.length ? `${prefixo}:${linha.id}` : null;
   return (
     <>
-      <Linha nome={linha.nome} cor={linha.cor} valores={linha.valores} noOrcamento={linha.noOrcamento} andamento={linha.andamento} meses={meses} forte abre={grupo} />
+      <Linha nome={linha.nome} cor={linha.cor} valores={linha.valores} noOrcamento={linha.noOrcamento} andamento={linha.andamento} orcavel={linha.orcavel} id={linha.id} receita={prefixo === "r"} meses={meses} editavel={prefixo !== "p" && (!!linha.orcavel || subs.length > 0)} forte abre={grupo} />
       {subs.map((s) => (
         <Linha
           key={s.id}
@@ -257,8 +267,13 @@ function Linhas({ linha, meses, prefixo }: { linha: LinhaAno; meses: Meses; pref
           valores={s.valores}
           noOrcamento={s.noOrcamento}
           andamento={s.andamento}
+          orcavel={s.orcavel}
+          id={s.id}
+          receita={prefixo === "r"}
           meses={meses}
           recuo
+          editavel={prefixo !== "p"}
+          vazia={escondida(linha, s)}
           grupo={grupo}
         />
       ))}
@@ -272,9 +287,14 @@ function Linha({
   valores,
   noOrcamento,
   andamento,
+  orcavel,
+  id,
+  receita,
+  editavel,
   meses,
   forte,
   recuo,
+  vazia,
   abre,
   grupo,
 }: {
@@ -284,9 +304,16 @@ function Linha({
   /** Parcelas: parte que já conta no orçamento da categoria. */
   noOrcamento?: number[];
   andamento?: LinhaAno["andamento"];
+  orcavel?: LinhaAno["orcavel"];
+  id: string;
+  receita: boolean;
+  /** O nome abre a edição da categoria (no bloco Parcelas e em "Sem categoria", não). */
+  editavel: boolean;
   meses: Meses;
   forte?: boolean;
   recuo?: boolean;
+  /** Subcategoria sem valor no ano: só aparece com "Mostrar categorias sem valor". */
+  vazia?: boolean;
   /** Linha de grupo que abre/fecha (id do grupo no bloco). */
   abre?: string | null;
   /** Subcategoria: some quando o grupo está fechado. */
@@ -297,8 +324,15 @@ function Linha({
       <td className={cn("sticky start-0 z-10 border-b border-border/60 bg-card px-4 py-1.5 group-hover:bg-muted", recuo && "ps-9")}>
         <span className={cn("flex items-center gap-2 truncate", forte ? "font-semibold" : "text-muted-foreground")}>
           {forte && <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: cor ?? "var(--border)" }} />}
-          {nome}
+          {editavel && !abre ? (
+            <EditarCategoria id={id} nome={nome}>
+              {nome}
+            </EditarCategoria>
+          ) : (
+            nome
+          )}
           {abre && <Seta id={abre} />}
+          {editavel && abre && <EditarCategoria id={id} nome={nome} />}
         </span>
       </td>
       {valores.map((x, i) => (
@@ -313,6 +347,12 @@ function Linha({
         >
           {noOrcamento?.[i] ? (
             <ParcelaNoOrcamento valor={x} noOrcamento={noOrcamento[i]} />
+          ) : orcavel && meses[i].situacao !== "realizado" ? (
+            <CelulaPrevisto
+              celula={{ categoriaId: id, nome, mes: meses[i].mes, previsto: orcavel.previsto[i], realizado: orcavel.realizado[i], receita }}
+            >
+              <ValorDaCelula valor={x} andamento={andamento?.[i] ?? null} />
+            </CelulaPrevisto>
           ) : (
             <ValorDaCelula valor={x} andamento={andamento?.[i] ?? null} />
           )}
@@ -338,7 +378,7 @@ function Linha({
     );
   }
   return (
-    <tr className="group hover:bg-muted/40" data-grupo={grupo ?? undefined}>
+    <tr className="group hover:bg-muted/40" data-grupo={grupo ?? undefined} data-vazia={vazia ? "" : undefined}>
       {celulas}
     </tr>
   );

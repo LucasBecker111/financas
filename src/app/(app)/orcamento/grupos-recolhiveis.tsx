@@ -2,6 +2,7 @@
 
 // Abrir/fechar grupos na visão do ano: clique na linha do grupo mostra ou esconde as subcategorias.
 // Começa tudo fechado; o que foi aberto fica guardado no navegador (localStorage).
+// Subcategorias sem valor no ano ficam escondidas até "Mostrar categorias sem valor".
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { ChevronRightIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -11,7 +12,17 @@ const CHAVE = "orcamento-ano-grupos-abertos";
 type Ctx = { abertos: Set<string>; alternar: (id: string) => void };
 const Contexto = createContext<Ctx>({ abertos: new Set(), alternar: () => {} });
 
-export function GruposRecolhiveis({ ids, children }: { ids: string[]; children: ReactNode }) {
+export function GruposRecolhiveis({
+  ids,
+  comVazias,
+  children,
+}: {
+  ids: string[];
+  /** Grupos que têm subcategoria sem valor no ano. */
+  comVazias: string[];
+  children: ReactNode;
+}) {
+  const [mostrarVazias, setMostrarVazias] = useState(false);
   const [abertos, setAbertos] = useState<Set<string>>(new Set());
 
   useEffect(() => {
@@ -43,9 +54,24 @@ export function GruposRecolhiveis({ ids, children }: { ids: string[]; children: 
         {ids
           .filter((id) => !abertos.has(id))
           .map((id) => `tr[data-grupo="${id.replace(/[^\w:-]/g, "")}"]{display:none}`)
+          .concat(mostrarVazias ? [] : ["tr[data-vazia]{display:none}"])
           .join("")}
       </style>
-      <div className="flex justify-end border-b border-border px-4 py-2">
+      <div className="flex flex-wrap justify-end gap-1 border-b border-border px-4 py-2">
+        {comVazias.length > 0 && (
+          <button
+            type="button"
+            aria-pressed={mostrarVazias}
+            onClick={() => {
+              // Ao mostrar, abre os grupos delas: fechados, nada apareceria.
+              if (!mostrarVazias) guardar(new Set([...abertos, ...comVazias]));
+              setMostrarVazias(!mostrarVazias);
+            }}
+            className="rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-muted"
+          >
+            {mostrarVazias ? "Esconder categorias sem valor" : "Mostrar categorias sem valor"}
+          </button>
+        )}
         <button
           type="button"
           onClick={() => guardar(todosAbertos ? new Set() : new Set(ids))}

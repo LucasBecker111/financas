@@ -4,7 +4,8 @@
 import { createContext, useContext, useState, useTransition } from "react";
 import { XIcon } from "lucide-react";
 import type { Grupo } from "@/lib/categorias";
-import { OpcoesCategoria } from "@/components/categorias";
+import { NOVA_CATEGORIA, OpcoesCategoria } from "@/components/categorias";
+import { useNovaCategoria } from "@/components/nova-categoria";
 import { cn } from "@/lib/utils";
 import { definirCategoriaEmLote } from "./acoes";
 
@@ -90,6 +91,7 @@ const ESCOLHER = "__escolher";
 export function BarraLote({ grupos }: { grupos: Grupo[] }) {
   const { marcados, limpar } = useSelecao();
   const [categoria, setCategoria] = useState(ESCOLHER);
+  const novaCategoria = useNovaCategoria();
   const [salvando, iniciar] = useTransition();
   const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
 
@@ -130,13 +132,13 @@ export function BarraLote({ grupos }: { grupos: Grupo[] }) {
               aria-label="Categoria para os selecionados"
               value={categoria}
               disabled={salvando}
-              onChange={(e) => setCategoria(e.target.value)}
+              onChange={(e) => (e.target.value === NOVA_CATEGORIA ? novaCategoria(setCategoria) : setCategoria(e.target.value))}
               className="h-8 max-w-56 cursor-pointer rounded-md border border-input bg-transparent px-2 text-xs outline-none focus-visible:border-ring dark:bg-input/30"
             >
               <option value={ESCOLHER} disabled>
                 Escolher categoria…
               </option>
-              <OpcoesCategoria grupos={grupos} />
+              <OpcoesCategoria grupos={grupos} comNova />
             </select>
             <button
               type="button"

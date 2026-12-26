@@ -180,6 +180,16 @@ export function mediaRecente(
   return meses ? Math.round(soma / meses) : 0;
 }
 
+/** Orçamento do destino somado ao das categorias excluídas, só nos meses em que elas têm valor. */
+export function orcamentoSomado(orcs: Orc[], ids: string[], destino: string): Orc[] {
+  const somas = new Map<string, number>();
+  for (const o of orcs) if (ids.includes(o.categoria_id)) somas.set(o.mes, (somas.get(o.mes) ?? 0) + Number(o.valor_centavos));
+  for (const o of orcs) {
+    if (o.categoria_id === destino && somas.has(o.mes)) somas.set(o.mes, somas.get(o.mes)! + Number(o.valor_centavos));
+  }
+  return [...somas].map(([mes, valor_centavos]) => ({ categoria_id: destino, mes, valor_centavos }));
+}
+
 export type Situacao = "realizado" | "atual" | "previsto";
 
 /**
@@ -211,6 +221,8 @@ export type LinhaAno = {
   noOrcamento?: number[];
   /** Despesa variável em mês em andamento: quanto já foi gasto (o que soma) e quanto está previsto. */
   andamento?: ({ real: number; previsto: number } | null)[];
+  /** Categoria que se orça (sem subcategorias): previsto e realizado de cada mês, para editar na tela. */
+  orcavel?: { previsto: number[]; realizado: number[] };
 };
 
 export type VisaoDoAno = {
@@ -249,6 +261,11 @@ export function visaoDoAno(p: {
       situacao === "atual" ? { real: real.get(mes)?.get(chave) ?? 0, previsto: orc.get(mes)?.get(chave) ?? 0 } : null,
     );
 
+  const orcavel = (chave: string) => ({
+    previsto: meses.map(({ mes }) => orc.get(mes)?.get(chave) ?? 0),
+    realizado: meses.map(({ mes }) => real.get(mes)?.get(chave) ?? 0),
+  });
+
   const linhas = (tipo: TipoCategoria): LinhaAno[] => {
     const grupos = arvore(p.categorias.filter((c) => c.tipo === tipo));
     const resultado: LinhaAno[] = grupos.map((g) => {
@@ -258,15 +275,19 @@ export function visaoDoAno(p: {
         cor: g.cor,
         valores: valores(s.id),
         subs: [],
+        orcavel: orcavel(s.id),
         ...(tipo === "despesa" && !s.fixa ? { andamento: andamento(s.id) } : {}),
       }));
-      const proprio = valores(g.id); // lançado direto no grupo
+      // Grupo com subcategorias: só o lançado direto nele. Orçamento de antes de ter subcategorias não
+      // conta, como na tela Mês (o que se orça são as folhas).
+      const proprio = subs.length ? meses.map(({ mes }) => real.get(mes)?.get(g.id) ?? 0) : valores(g.id);
       return {
         id: g.id,
         nome: g.nome,
         cor: g.cor,
         valores: subs.reduce((t, s) => soma(t, s.valores), proprio),
         subs,
+        ...(subs.length ? {} : { orcavel: orcavel(g.id) }),
         ...(tipo === "despesa" && !g.fixa && !subs.length ? { andamento: andamento(g.id) } : {}),
       };
     });

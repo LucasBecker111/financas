@@ -77,6 +77,13 @@ export function reordenar(categorias: Categoria[], id: string, direcao: -1 | 1):
   return lista.map((x, ordem) => ({ id: x.id, ordem, antes: x.ordem })).filter((x) => x.ordem !== x.antes).map(({ id, ordem }) => ({ id, ordem }));
 }
 
+/** Cor que nenhum grupo usa; se todas já estão em uso, segue a sequência. */
+function corLivre(categorias: Categoria[]): string {
+  const grupos = categorias.filter((x) => !x.grupo_id);
+  const usadas = new Set(grupos.map((g) => g.cor?.toLowerCase()));
+  return CORES_GRUPO.find((x) => !usadas.has(x)) ?? corDoGrupo(grupos.length);
+}
+
 /**
  * Leva uma categoria para outro grupo (`destino` = id do grupo) ou a transforma em grupo
  * (`destino` = null). Entra no fim da lista do destino. Só dois níveis: grupo com
@@ -91,11 +98,7 @@ export function moverPara(
   if (!c) return { erro: "Categoria não encontrada." };
   if ((c.grupo_id ?? null) === destino) return { erro: "A categoria já está aí." };
   if (destino === null) {
-    const grupos = categorias.filter((x) => !x.grupo_id);
-    // Cor que nenhum grupo usa; se todas já estão em uso, segue a sequência.
-    const usadas = new Set(grupos.map((g) => g.cor?.toLowerCase()));
-    const cor = CORES_GRUPO.find((x) => !usadas.has(x)) ?? corDoGrupo(grupos.length);
-    return { grupo_id: null, ordem: irmas(categorias, { tipo: c.tipo, grupo_id: null }).length, cor };
+    return { grupo_id: null, ordem: irmas(categorias, { tipo: c.tipo, grupo_id: null }).length, cor: corLivre(categorias) };
   }
   const g = categorias.find((x) => x.id === destino);
   if (!g || g.grupo_id) return { erro: "Escolha um grupo." };
@@ -103,6 +106,44 @@ export function moverPara(
   if (g.tipo !== c.tipo) return { erro: "Despesa só vai para grupo de despesa, e receita para grupo de receita." };
   if (categorias.some((x) => x.grupo_id === c.id)) return { erro: `"${c.nome}" tem subcategorias: mova ou apague antes.` };
   return { grupo_id: g.id, ordem: irmas(categorias, { tipo: c.tipo, grupo_id: g.id }).length };
+}
+
+/**
+ * Prepara uma categoria nova: grupo (`grupoId` null) ou subcategoria, que herda o tipo do grupo.
+ * Entra no fim da lista das irmãs; grupo ganha uma cor livre. Nome repetido entre as irmãs não entra.
+ */
+export function novaCategoria(
+  categorias: Categoria[],
+  p: { nome: string; tipo: TipoCategoria | null; grupoId: string | null },
+): { erro: string } | Pick<Categoria, "nome" | "tipo" | "grupo_id" | "ordem" | "cor"> {
+  const nome = limpar(p.nome);
+  if (!nome) return { erro: "Informe o nome da categoria." };
+  const grupo = p.grupoId === null ? null : categorias.find((c) => c.id === p.grupoId && !c.grupo_id);
+  if (grupo === undefined) return { erro: "Escolha em qual categoria a subcategoria entra." };
+  const tipo = grupo?.tipo ?? p.tipo;
+  if (!tipo) return { erro: "Escolha se é despesa ou receita." };
+  const lista = irmas(categorias, { tipo, grupo_id: grupo?.id ?? null });
+  const minusculas = (s: string) => s.trim().toLocaleLowerCase("pt-BR");
+  if (lista.some((c) => minusculas(c.nome) === minusculas(nome))) {
+    return { erro: grupo ? `Já existe "${nome}" em ${grupo.nome}.` : `Já existe uma categoria "${nome}".` };
+  }
+  const ordem = Math.max(-1, ...lista.map((c) => c.ordem)) + 1;
+  return { nome, tipo, grupo_id: grupo?.id ?? null, ordem, cor: grupo ? null : corLivre(categorias) };
+}
+
+/**
+ * O que sai ao excluir uma categoria: ela e, se for grupo, as subcategorias. `destino` (opcional) recebe
+ * os lançamentos: precisa ser do mesmo tipo, continuar existindo e ser onde se lança (sem subcategorias).
+ */
+export function planoDeExclusao(categorias: Categoria[], id: string, destino: string | null): { erro: string } | { ids: string[] } {
+  const c = categorias.find((x) => x.id === id);
+  if (!c) return { erro: "Categoria não encontrada. Ela pode já ter sido excluída." };
+  const ids = [c.id, ...categorias.filter((x) => x.grupo_id === c.id).map((x) => x.id)];
+  if (destino === null) return { ids };
+  const d = folhas(categorias).find((x) => x.id === destino);
+  if (!d || ids.includes(d.id)) return { erro: "Escolha para qual categoria passar." };
+  if (d.tipo !== c.tipo) return { erro: "Despesa só passa para despesa, e receita para receita." };
+  return { ids };
 }
 
 /** Nome para mostrar: "Grupo › Subcategoria" (ou só o grupo). */

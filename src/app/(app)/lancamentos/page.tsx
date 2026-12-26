@@ -35,6 +35,7 @@ import { orcadoPorMes, type Orc } from "@/lib/orcamento";
 import { previstosDoOrcamento } from "@/lib/previstos-orcamento";
 import { arvore, COLUNAS_CATEGORIA, nomeCompleto, type Categoria } from "@/lib/categorias";
 import { OpcoesCategoria } from "@/components/categorias";
+import { BotaoNovaCategoria, NovaCategoria } from "@/components/nova-categoria";
 import { criarLancamento } from "./acoes";
 import { CategoriaRapida, FiltroCategoria } from "./categoria-rapida";
 import { BarraLote, CaixaLinha, CaixaTodos, SelecaoLote } from "./selecao-lote";
@@ -354,6 +355,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
           </div>
         )}
 
+        <NovaCategoria grupos={grupos}>
         <SelecaoLote key={`${mes}|${filtro}|${busca}|${todosMeses}|${tipoFiltro}`}>
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-4">
@@ -384,6 +386,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
             {categorias.length > 0 && (
               <FiltroCategoria key={filtro} atual={filtro} grupos={grupos} semCategoria={semCategoria} />
             )}
+            <BotaoNovaCategoria />
           </div>
           {lancamentos.length ? (
             <table className="w-full table-fixed text-sm">
@@ -441,6 +444,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
         </div>
         {lote && <BarraLote grupos={grupos} />}
         </SelecaoLote>
+        </NovaCategoria>
       </div>
     </>
   );

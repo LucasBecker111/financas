@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { arvore, corDoGrupo, CORES_GRUPO, folhas, lerLote, moverPara, nomeCompleto, reordenar, type Categoria } from "./categorias.ts";
+import { arvore, corDoGrupo, CORES_GRUPO, folhas, lerLote, moverPara, nomeCompleto, novaCategoria, planoDeExclusao, reordenar, type Categoria } from "./categorias.ts";
 
 describe("categorias", () => {
   it("lê o lote: uma linha por grupo, subcategorias separadas por vírgula", () => {
@@ -85,5 +85,61 @@ describe("categorias", () => {
       assert.ok("erro" in moverPara(cats, "deborah", "uber")); // destino não é grupo
       assert.ok("erro" in moverPara(cats, "deborah", "comodidades")); // já está aí
     });
+  });
+});
+
+describe("categoria nova", () => {
+  const c = (id: string, nome: string, extra: Partial<Categoria> = {}): Categoria => ({
+    id, nome, grupo_id: null, ordem: 0, tipo: "despesa", cor: null, ativa: true, ...extra,
+  });
+  const cats = [
+    c("casa", "Casa", { cor: CORES_GRUPO[0], ordem: 3 }),
+    c("luz", "Luz", { grupo_id: "casa", ordem: 5 }),
+    c("credito", "Crédito", { tipo: "receita", cor: CORES_GRUPO[1] }),
+  ];
+
+  it("subcategoria herda o tipo da categoria e entra no fim", () => {
+    assert.deepEqual(novaCategoria(cats, { nome: "  Gás  natural ", tipo: null, grupoId: "casa" }), {
+      nome: "Gás natural", tipo: "despesa", grupo_id: "casa", ordem: 6, cor: null,
+    });
+    assert.equal((novaCategoria(cats, { nome: "Bônus", tipo: "despesa", grupoId: "credito" }) as Categoria).tipo, "receita");
+  });
+
+  it("categoria usa uma cor livre", () => {
+    assert.deepEqual(novaCategoria(cats, { nome: "Educação", tipo: "despesa", grupoId: null }), {
+      nome: "Educação", tipo: "despesa", grupo_id: null, ordem: 4, cor: CORES_GRUPO[2],
+    });
+  });
+
+  it("barra nome vazio ou repetido, sem tipo e grupo inválido", () => {
+    assert.ok("erro" in novaCategoria(cats, { nome: " ", tipo: "despesa", grupoId: null }));
+    assert.ok("erro" in novaCategoria(cats, { nome: "luz", tipo: null, grupoId: "casa" }));
+    assert.ok("erro" in novaCategoria(cats, { nome: "CASA", tipo: "despesa", grupoId: null }));
+    assert.ok("erro" in novaCategoria(cats, { nome: "Nova", tipo: null, grupoId: null }));
+    assert.ok("erro" in novaCategoria(cats, { nome: "Nova", tipo: "despesa", grupoId: "luz" })); // terceiro nível
+    assert.ok("erro" in novaCategoria(cats, { nome: "Nova", tipo: "despesa", grupoId: "" }));
+    assert.ok(!("erro" in novaCategoria(cats, { nome: "Luz", tipo: "despesa", grupoId: null }))); // outro nível
+  });
+});
+
+describe("exclusão de categoria", () => {
+  const c = (id: string, grupo_id: string | null = null, tipo: Categoria["tipo"] = "despesa"): Categoria => ({
+    id, nome: id, grupo_id, ordem: 0, tipo, cor: null, ativa: true,
+  });
+  const cats = [c("casa"), c("luz", "casa"), c("gas", "casa"), c("deborah"), c("credito", null, "receita")];
+
+  it("grupo leva as subcategorias; subcategoria vai sozinha", () => {
+    assert.deepEqual(planoDeExclusao(cats, "casa", null), { ids: ["casa", "luz", "gas"] });
+    assert.deepEqual(planoDeExclusao(cats, "luz", "gas"), { ids: ["luz"] });
+    assert.deepEqual(planoDeExclusao(cats, "casa", "deborah"), { ids: ["casa", "luz", "gas"] });
+  });
+
+  it("barra destino que some junto, de outro tipo, com subcategorias ou vazio", () => {
+    assert.ok("erro" in planoDeExclusao(cats, "casa", "luz"));
+    assert.ok("erro" in planoDeExclusao(cats, "luz", "luz"));
+    assert.ok("erro" in planoDeExclusao(cats, "luz", "credito"));
+    assert.ok("erro" in planoDeExclusao(cats, "deborah", "casa"));
+    assert.ok("erro" in planoDeExclusao(cats, "luz", ""));
+    assert.ok("erro" in planoDeExclusao(cats, "sumiu", null));
   });
 });
