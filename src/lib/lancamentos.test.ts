@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { categoriasHerdadas, combinaBusca, combinaTipo, resumo } from "./lancamentos.ts";
+import { categoriasDasSubstituidas, categoriasHerdadas, combinaBusca, combinaTipo, resumo } from "./lancamentos.ts";
 
 describe("resumo do mês", () => {
   it("pagamento de fatura e transferência não contam como despesa", () => {
@@ -47,6 +47,28 @@ describe("filtro receitas / despesas", () => {
   });
   it("todas mostra também transferências e pagamentos de fatura", () => {
     assert.ok([salario, compra, estorno, pagamento, transf].every((l) => combinaTipo(l, "todas")));
+  });
+});
+
+describe("banco trocou o id do lançamento", () => {
+  const l = (id: string, categoria_id: string | null, extra = {}) => ({
+    id, categoria_id, descricao: "PADARIA", valor_centavos: -1000, data: "2026-12-10", parcela_numero: null, ...extra,
+  });
+  it("o novo recebe a categoria do antigo, um para um", () => {
+    const r = categoriasDasSubstituidas(
+      [l("v1", "mercado"), l("v2", "lazer", { data: "2026-12-11" }), l("v3", null)],
+      [l("n2", null, { data: "2026-12-11" }), l("n1", null), l("n3", null)],
+    );
+    assert.deepEqual([...r], [["mercado", ["n1"]], ["lazer", ["n2"]]]);
+  });
+  it("valor, parcela ou data diferentes não são o mesmo lançamento", () => {
+    const novos = [
+      l("a", null, { valor_centavos: -1001 }),
+      l("b", null, { parcela_numero: 2 }),
+      l("c", null, { data: "2026-12-13" }),
+      l("d", "saude"),
+    ];
+    assert.equal(categoriasDasSubstituidas([l("v", "mercado")], novos).size, 0);
   });
 });
 

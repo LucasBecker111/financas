@@ -6,7 +6,8 @@ import { AJUSTE_DESDE, diferencas, ehDiferenca, idDaDiferenca, type LancDaFatura
 import { buscarTudo } from "../contas";
 import { hoje } from "../datas";
 import { faturaComVencimentoEm } from "../fatura";
-import { categoriasHerdadas } from "../lancamentos";
+import { categoriasDasSubstituidas, categoriasHerdadas } from "../lancamentos";
+import { categoriasDaSerie, type ParcelaConhecida } from "../parcelas-previstas";
 import { categoriasRecorrentes } from "../previstos-orcamento";
 import {
   buscarContas,
@@ -356,19 +357,44 @@ async function cartoesParaPagamento(
   });
 }
 
-/** Parcela nova sem categoria herda a categoria das outras parcelas da mesma compra. */
-async function herdarCategorias(supabase: SupabaseClient, compras: string[]) {
+/** Preenche a categoria (categoria -> ids) só onde ainda não há uma: a escolha do dono não muda. */
+async function preencherCategorias(supabase: SupabaseClient, porCategoria: Map<string, string[]>) {
+  for (const [categoria, ids] of porCategoria) {
+    for (let i = 0; i < ids.length; i += 100) {
+      const { error } = await supabase
+        .from("lancamentos")
+        .update({ categoria_id: categoria })
+        .in("id", ids.slice(i, i + 100))
+        .is("categoria_id", null);
+      if (error) throw new Error(`Herdando categorias: ${error.message}`);
+    }
+  }
+}
+
+/**
+ * Parcela nova sem categoria herda a categoria das outras parcelas da mesma compra; se o
+ * `compra_id` não as liga, a da mesma série no cartão.
+ */
+async function herdarCategorias(supabase: SupabaseClient, compras: string[], cartoes: string[]) {
   for (let i = 0; i < compras.length; i += 200) {
     const { data, error } = await supabase
       .from("lancamentos")
       .select("id, compra_id, categoria_id, parcela_numero")
       .in("compra_id", compras.slice(i, i + 200));
     if (error) throw new Error(`Herdando categorias: ${error.message}`);
-    for (const [categoria, ids] of categoriasHerdadas(data ?? [])) {
-      const { error: e } = await supabase.from("lancamentos").update({ categoria_id: categoria }).in("id", ids);
-      if (e) throw new Error(`Herdando categorias: ${e.message}`);
-    }
+    await preencherCategorias(supabase, categoriasHerdadas(data ?? []));
   }
+  if (!compras.length || !cartoes.length) return;
+  const parcelas = await buscarTudo<ParcelaConhecida>((de, ate) =>
+    supabase
+      .from("lancamentos")
+      .select("id, compra_id, cartao_id, descricao, data, parcela_numero, parcela_total, valor_centavos, vencimento_fatura, categoria_id")
+      .in("cartao_id", cartoes)
+      .not("compra_id", "is", null)
+      .order("id")
+      .range(de, ate),
+  );
+  await preencherCategorias(supabase, categoriasDaSerie(parcelas));
 }
 
 /**
@@ -420,10 +446,15 @@ async function salvar(
     pluggy_transaction_id: string;
     fatura_manual: boolean;
     compra_id: string | null;
+    descricao: string;
+    valor_centavos: number;
+    data: string;
+    parcela_numero: number | null;
+    categoria_id: string | null;
   }>((de, ate) =>
     supabase
       .from("lancamentos")
-      .select("id, pluggy_transaction_id, fatura_manual, compra_id")
+      .select("id, pluggy_transaction_id, fatura_manual, compra_id, descricao, valor_centavos, data, parcela_numero, categoria_id")
       .in(coluna, Array.isArray(valor) ? valor : [valor])
       .not("pluggy_transaction_id", "is", null)
       .order("id")
@@ -432,10 +463,11 @@ async function salvar(
 
   // Parcelas que mudam de compra_id (ex.: série que passou para um cartão adicional): antes,
   // um id provisório único, para a gravação em lotes não esbarrar em (compra_id, parcela_numero)
-  // de linhas que ainda não foram atualizadas.
+  // de linhas que ainda não foram atualizadas. Vale também para a parcela que o banco não lista
+  // mais: se ele só trocou o id dela, a nova chega com a mesma compra e o mesmo número.
   const novaCompra = new Map(linhas.map((l) => [l.pluggy_transaction_id, l.compra_id ?? null]));
   const trocam = existentes.filter(
-    (e) => e.compra_id && novaCompra.has(e.pluggy_transaction_id) && novaCompra.get(e.pluggy_transaction_id) !== e.compra_id,
+    (e) => e.compra_id && novaCompra.get(e.pluggy_transaction_id) !== e.compra_id,
   );
   for (let i = 0; i < trocam.length; i += 20) {
     const res = await Promise.all(
@@ -469,20 +501,37 @@ async function salvar(
     }
   }
 
-  await herdarCategorias(supabase, [...new Set(linhas.map((l) => l.compra_id).filter((c): c is string => !!c))]);
-
   const jaEstavam = new Set(existentes.map((e) => e.pluggy_transaction_id));
+  const atuais = new Set(linhas.map((l) => l.pluggy_transaction_id));
+  const sumiram = existentes.filter((e) => !atuais.has(e.pluggy_transaction_id) && !ehDiferenca(e.pluggy_transaction_id));
+
+  // Antes de apagar o que sumiu: se o banco só trocou o id, a categoria passa para o novo.
+  const classificados = sumiram.filter((e) => e.categoria_id);
+  const chegaram = classificados.length ? linhas.filter((l) => !jaEstavam.has(l.pluggy_transaction_id)) : [];
+  const novos: typeof classificados = [];
+  for (let i = 0; i < chegaram.length; i += 100) {
+    const { data, error: e } = await supabase
+      .from("lancamentos")
+      .select("id, pluggy_transaction_id, fatura_manual, compra_id, descricao, valor_centavos, data, parcela_numero, categoria_id")
+      .in("pluggy_transaction_id", chegaram.slice(i, i + 100).map((l) => l.pluggy_transaction_id));
+    if (e) throw new Error(`Lançamentos com id novo: ${e.message}`);
+    novos.push(...(data ?? []));
+  }
+  await preencherCategorias(supabase, categoriasDasSubstituidas(classificados, novos));
+
+  await herdarCategorias(
+    supabase,
+    [...new Set(linhas.map((l) => l.compra_id).filter((c): c is string => !!c))],
+    "cartao_id" in onde ? onde.cartao_id : [],
+  );
+
   await reconhecerRecorrentes(
     supabase,
     linhas.filter((l) => !l.compra_id && !jaEstavam.has(l.pluggy_transaction_id)).map((l) => l.pluggy_transaction_id),
   );
 
-  const atuais = new Set(linhas.map((l) => l.pluggy_transaction_id));
-  const sumiram = existentes
-    .filter((e) => !atuais.has(e.pluggy_transaction_id) && !ehDiferenca(e.pluggy_transaction_id))
-    .map((e) => e.id);
   for (let i = 0; i < sumiram.length; i += LOTE) {
-    const { error: e } = await supabase.from("lancamentos").delete().in("id", sumiram.slice(i, i + LOTE));
+    const { error: e } = await supabase.from("lancamentos").delete().in("id", sumiram.slice(i, i + LOTE).map((s) => s.id));
     if (e) throw new Error(`Removendo lançamentos: ${e.message}`);
   }
   return { gravados: linhas.length, removidos: sumiram.length };

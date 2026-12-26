@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { parcelasPrevistas, previstoPorMes, primeiraFaturaPrevista, type ParcelaConhecida } from "./parcelas-previstas.ts";
+import { categoriasDaSerie, parcelasPrevistas, previstoPorMes, primeiraFaturaPrevista, type ParcelaConhecida } from "./parcelas-previstas.ts";
 
 const cartoes = new Map([["santander", { diaFechamento: 3, diaVencimento: 10 }]]);
 
@@ -15,6 +15,32 @@ const p = (numero: number, vencimento: string, extra: Partial<ParcelaConhecida> 
   valor_centavos: -6800,
   vencimento_fatura: vencimento,
   ...extra,
+});
+
+describe("categoria pela série", () => {
+  it("parcela com data e compra próprias herda a da anterior", () => {
+    const r = categoriasDaSerie([
+      p(10, "2026-11-10", { compra_id: "a", categoria_id: "taxas" }),
+      p(11, "2026-12-10", { compra_id: "b" }),
+      p(12, "2027-01-10", { compra_id: "c" }),
+    ]);
+    assert.deepEqual([...r], [["taxas", ["l11", "l12"]]]);
+  });
+
+  it("duas compras na mesma loja: vale a do mesmo valor; na dúvida, não escolhe", () => {
+    const antes = [
+      p(1, "2026-12-10", { id: "x1", categoria_id: "saude" }),
+      p(1, "2026-12-10", { id: "y1", categoria_id: "lazer", valor_centavos: -9000 }),
+    ];
+    const chegou = p(2, "2027-01-10", { id: "y2", valor_centavos: -9002 });
+    assert.deepEqual([...categoriasDaSerie([...antes, chegou])], [["lazer", ["y2"]]]);
+    const igual = p(1, "2026-12-10", { id: "z1", categoria_id: "casa", valor_centavos: -9000 });
+    assert.equal(categoriasDaSerie([...antes, igual, chegou]).size, 0);
+  });
+
+  it("categoria já escolhida não muda", () => {
+    assert.equal(categoriasDaSerie([p(1, "2026-11-10", { categoria_id: "a" }), p(2, "2026-12-10", { categoria_id: "b" })]).size, 0);
+  });
 });
 
 describe("parcelas previstas", () => {

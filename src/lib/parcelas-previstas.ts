@@ -106,6 +106,39 @@ export function parcelasPrevistas(
   return previstas.sort((a, b) => a.vencimento.localeCompare(b.vencimento) || a.descricao.localeCompare(b.descricao));
 }
 
+/** Diferença de valor entre parcelas da mesma compra (arredondamento da divisão), em centavos. */
+const ARREDONDAMENTO = 5;
+
+/**
+ * Parcelas sem categoria que herdam a de outra parcela da mesma série e do mesmo valor, quando o
+ * `compra_id` não as liga (banco que manda cada parcela com uma data, ex.: anuidade). Vale a de
+ * maior número já classificada; se duas compras iguais têm categorias diferentes, não escolhe.
+ * Devolve categoria -> ids a preencher.
+ */
+export function categoriasDaSerie(parcelas: ParcelaConhecida[]): Map<string, string[]> {
+  const series = new Map<string, ParcelaConhecida[]>();
+  for (const p of parcelas) {
+    if (!p.cartao_id || !p.parcela_numero || !p.parcela_total || !p.vencimento_fatura) continue;
+    series.set(serie(p), [...(series.get(serie(p)) ?? []), p]);
+  }
+  const r = new Map<string, string[]>();
+  for (const grupo of series.values()) {
+    for (const p of grupo) {
+      if (p.categoria_id) continue;
+      const irmas = grupo.filter(
+        (o) =>
+          o.parcela_numero !== p.parcela_numero &&
+          Math.abs(Number(o.valor_centavos) - Number(p.valor_centavos)) <= ARREDONDAMENTO,
+      );
+      const numero = Math.max(0, ...irmas.filter((o) => o.categoria_id).map((o) => o.parcela_numero!));
+      const categorias = new Set(irmas.filter((o) => o.parcela_numero === numero).map((o) => o.categoria_id ?? null));
+      const [categoria] = categorias;
+      if (categorias.size === 1 && categoria) r.set(categoria, [...(r.get(categoria) ?? []), p.id]);
+    }
+  }
+  return r;
+}
+
 /** Soma das parcelas previstas por mês de vencimento ("YYYY-MM" -> centavos positivos). */
 export function previstoPorMes(previstas: ParcelaPrevista[]): Map<string, number> {
   const m = new Map<string, number>();

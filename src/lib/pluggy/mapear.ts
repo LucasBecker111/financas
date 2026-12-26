@@ -204,7 +204,9 @@ export function mapearTransacaoCartao(
   }
 
   const m = t.creditCardMetadata ?? {};
-  const data = dataLocal(m.purchaseDate ?? t.date);
+  // Data da compra parcelada: vale o dia escrito. A hora não é a da compra (a Caixa manda a hora
+  // em que gerou o dado, que muda a cada fatura); converter para Brasília separaria as parcelas.
+  const data = m.purchaseDate ? m.purchaseDate.slice(0, 10) : dataLocal(t.date);
 
   // Fatura informada pelo banco (vale sobre o nosso cálculo).
   let vencimento: string | null = null;

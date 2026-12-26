@@ -87,6 +87,41 @@ export function combinaTipo(
   return filtro === "despesas" ? despesa : !despesa;
 }
 
+type Substituivel = {
+  id: string;
+  descricao: string;
+  valor_centavos: number;
+  data: string;
+  parcela_numero: number | null;
+  categoria_id: string | null;
+};
+
+/**
+ * O banco às vezes troca o id de um lançamento (ex.: quando a fatura fecha): o antigo some e chega
+ * um novo igual. O novo fica com a categoria do antigo: mesma descrição, valor e parcela, e data com
+ * até 1 dia de diferença, um para um. Devolve categoria -> ids a preencher.
+ */
+export function categoriasDasSubstituidas(sumiram: Substituivel[], novos: Substituivel[]): Map<string, string[]> {
+  const dias = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000;
+  const livres = novos.filter((n) => !n.categoria_id);
+  const r = new Map<string, string[]>();
+  for (const s of sumiram) {
+    if (!s.categoria_id) continue;
+    const iguais = livres.filter(
+      (n) =>
+        n.descricao === s.descricao &&
+        Number(n.valor_centavos) === Number(s.valor_centavos) &&
+        n.parcela_numero === s.parcela_numero &&
+        dias(n.data, s.data) <= 1,
+    );
+    if (!iguais.length) continue;
+    const novo = iguais.reduce((a, b) => (dias(b.data, s.data) < dias(a.data, s.data) ? b : a));
+    livres.splice(livres.indexOf(novo), 1);
+    r.set(s.categoria_id, [...(r.get(s.categoria_id) ?? []), novo.id]);
+  }
+  return r;
+}
+
 /**
  * Parcelas sem categoria que herdam a das outras parcelas da mesma compra (a parcela nova que
  * chega do banco). Vale a categoria da parcela de maior número já classificada.

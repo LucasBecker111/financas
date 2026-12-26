@@ -103,6 +103,16 @@ describe("cartão", () => {
     assert.ok(linhas.every((l) => !("chave_compra" in l)));
   });
 
+  it("hora da data da compra não separa as parcelas (a Caixa manda uma hora diferente em cada fatura)", () => {
+    const meta = (n: number, purchaseDate: string) => ({ installmentNumber: n, totalInstallments: 12, purchaseDate });
+    const [a, b] = agruparParcelas([
+      mapearTransacaoCartao(tx({ id: "p1", creditCardMetadata: meta(1, "2026-11-10T00:19:05.000Z") }), ctx)!,
+      mapearTransacaoCartao(tx({ id: "p2", creditCardMetadata: meta(2, "2026-11-10T23:23:16.000Z") }), ctx)!,
+    ]);
+    assert.deepEqual([a.data, b.data], ["2026-11-10", "2026-11-10"]);
+    assert.equal(a.compra_id, b.compra_id);
+  });
+
   it("duas compras iguais no mesmo dia viram compras separadas", () => {
     const meta = { installmentNumber: 1, totalInstallments: 2, purchaseDate: "2026-11-20" };
     const [a, b] = agruparParcelas([
