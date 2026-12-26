@@ -340,8 +340,10 @@ describe("transferência entre contas do mesmo dono", () => {
 
 describe("Caixa: cashback e créditos repetidos", () => {
   const ctx = { cartaoId: "c1", vencimentoPorFatura: new Map<string, string>() };
-  it("débito de cashback é ignorado; o crédito de cashback fica", () => {
-    assert.equal(mapearTransacaoCartao(tx({ description: "CASHBACK ANUIDADE GASTOS TIT", amount: 68.75 }), ctx), null);
+  it("débito de cashback é o desconto com o sinal trocado: entra como crédito", () => {
+    const debito = mapearTransacaoCartao(tx({ description: "CASHBACK ANUIDADE GASTOS TIT", amount: 68.75 }), ctx);
+    assert.equal(debito?.valor_centavos, 6875);
+    assert.equal(debito?.tipo, "estorno");
     const credito = mapearTransacaoCartao(tx({ description: "CASHBACK ANUIDADE GASTOS TIT", type: "CREDIT", amount: -68.75 }), ctx);
     assert.equal(credito?.valor_centavos, 6875);
   });
@@ -360,5 +362,28 @@ describe("Caixa: cashback e créditos repetidos", () => {
       faturas,
     );
     assert.deepEqual([...r].sort(), ["d1", "d2", "d3"]);
+  });
+
+  it("desconto da anuidade vale na fatura em que veio como débito; o crédito da seguinte é repetição", () => {
+    const desconto = (id: string, type: "DEBIT" | "CREDIT", hora: string, mes: string) =>
+      tx({
+        id, type, amount: type === "DEBIT" ? 137.5 : -137.5, description: "CASHBACK ANUIDADE GASTOS TIT",
+        date: `2026-12-24T${hora}.000Z`, creditCardMetadata: { billForecastDate: mes, cardNumber: "4757" },
+      });
+    // Fatura aberta, só com a previsão (Caixa: mês do fechamento, vencimento um mês depois).
+    const r = creditosRepetidos([desconto("fev", "CREDIT", "00:21:03", "2027-01"), desconto("jan", "DEBIT", "23:23:16", "2026-12")], [], 1);
+    assert.deepEqual([...r], ["fev"]);
+    // Sem o débito na fatura anterior, o crédito vale.
+    assert.equal(creditosRepetidos([desconto("fev", "CREDIT", "00:21:03", "2027-01")], [], 1).size, 0);
+  });
+
+  it("estorno mensal de mesmo valor não é repetição: o dia de postagem é outro", () => {
+    const e = (id: string, mes: string, postagem: string) =>
+      tx({ id, type: "CREDIT", amount: -70.01, date: "2026-08-05T00:19:05.000Z", creditCardMetadata: { billForecastDate: mes, billPostDate: postagem } });
+    const r = creditosRepetidos(
+      [e("set", "2026-09", "2026-09-03"), e("out", "2026-10", "2026-10-08"), e("rep", "2026-11", "2026-10-08"), e("nov", "2026-11", "2026-11-03")],
+      [],
+    );
+    assert.deepEqual([...r], ["rep"]);
   });
 });

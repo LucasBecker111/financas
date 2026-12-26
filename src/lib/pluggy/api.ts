@@ -66,6 +66,8 @@ export type PluggyTransacao = {
     purchaseDate?: string | null;
     billId?: string | null;
     billForecastDate?: string | null;
+    /** Dia em que o banco postou o lançamento na fatura. */
+    billPostDate?: string | null;
   } | null;
 };
 

@@ -137,7 +137,7 @@ export async function sincronizarConexao(
       const porFinal = new Map((adicionais ?? []).map((a) => [a.final as string, a.id as string]));
       const transacoes = await buscarTransacoes(acc.id);
       const ajustePrevisao = ajusteDaPrevisao(transacoes, faturas);
-      const repetidos = creditosRepetidos(transacoes, faturas);
+      const repetidos = creditosRepetidos(transacoes, faturas, ajustePrevisao);
       const linhas = agruparParcelas(
         transacoes
           .filter((t) => !repetidos.has(t.id))

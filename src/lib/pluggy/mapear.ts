@@ -100,30 +100,59 @@ const PAGAMENTO_NO_CARTAO = /pagamento|pagto|pgto|pag\s+fat/i;
 const SALDO_ANTERIOR = /total da fatura anterior|saldo (da )?fatura anterior|saldo anterior/i;
 
 /**
- * Créditos repetidos (Caixa): estornos e créditos de uma fatura voltam na fatura seguinte com
- * outro id. Um crédito igual (data, valor, descrição e final do cartão) a um da fatura anterior
- * é repetição; conta um a um, para não perder créditos iguais legítimos da mesma fatura.
+ * Desconto (cashback) que a Caixa manda como DÉBITO na fatura em que ele vale: é um crédito com o
+ * sinal trocado. Cashback nunca é cobrança.
  */
-export function creditosRepetidos(transacoes: PluggyTransacao[], faturas: PluggyFatura[]): Set<string> {
-  const ordem = [...faturas].sort((a, b) => a.dueDate.localeCompare(b.dueDate)).map((f) => f.id);
+const ehCashbackInvertido = (t: PluggyTransacao) => valorComSinal(t) < 0 && /cashback/i.test(descricaoDe(t));
+
+/** Mês do vencimento ("YYYY-MM") informado pelo banco: fatura fechada (billId) ou prevista. */
+function mesInformado(t: PluggyTransacao, vencimentos: Map<string, string>, ajuste: number): string | null {
+  const m = t.creditCardMetadata;
+  const vencimento = m?.billId ? vencimentos.get(m.billId) : undefined;
+  if (vencimento) return dataLocal(vencimento).slice(0, 7);
+  return m?.billForecastDate && /^\d{4}-\d{2}/.test(m.billForecastDate)
+    ? somarMesesAqui(m.billForecastDate.slice(0, 7), ajuste)
+    : null;
+}
+
+/**
+ * Créditos repetidos (Caixa): estornos, descontos e créditos de uma fatura voltam na fatura
+ * seguinte com outro id. Um crédito igual (dia de postagem, valor, descrição e final do cartão) a um da fatura
+ * anterior é repetição; conta um a um, para não perder créditos iguais legítimos da mesma fatura.
+ * Vale também para a fatura aberta (mês previsto). O desconto vem como débito na primeira vez.
+ */
+export function creditosRepetidos(transacoes: PluggyTransacao[], faturas: PluggyFatura[], ajustePrevisao = 0): Set<string> {
+  const vencimentos = new Map(faturas.map((f) => [f.id, f.dueDate]));
   const chave = (t: PluggyTransacao) =>
-    [dataLocal(t.date), Math.abs(t.amountInAccountCurrency ?? t.amount).toFixed(2), descricaoDe(t), t.creditCardMetadata?.cardNumber ?? ""].join("|");
-  const porFatura = new Map<string, PluggyTransacao[]>();
+    [
+      Math.abs(valorComSinal(t)),
+      // O ajuste de centavos muda de nome entre uma fatura e outra.
+      descricaoDe(t).replace(/^AJUSTE CRED.*/i, "AJUSTE CRED"),
+      t.creditCardMetadata?.cardNumber ?? "",
+    ].join("|");
+  // A repetição mantém o dia de postagem; estorno novo de mesmo valor (ex.: um por parcela) tem outro.
+  const diaDePostagem = (t: PluggyTransacao) => t.creditCardMetadata?.billPostDate?.slice(0, 10);
+  // Sem ele, a data; a hora da repetição é inventada: basta bater o dia em UTC ou em Brasília.
+  const mesmoDia = (a: PluggyTransacao, b: PluggyTransacao) =>
+    diaDePostagem(a) && diaDePostagem(b)
+      ? diaDePostagem(a) === diaDePostagem(b)
+      : a.date.slice(0, 10) === b.date.slice(0, 10) || dataLocal(a.date) === dataLocal(b.date);
+
+  const porMes = new Map<string, PluggyTransacao[]>();
   for (const t of transacoes) {
-    const id = t.creditCardMetadata?.billId;
-    if (t.type !== "CREDIT" || !id) continue;
-    porFatura.set(id, [...(porFatura.get(id) ?? []), t]);
+    if (valorComSinal(t) <= 0 && !ehCashbackInvertido(t)) continue;
+    const mes = mesInformado(t, vencimentos, ajustePrevisao);
+    if (mes) porMes.set(mes, [...(porMes.get(mes) ?? []), t]);
   }
   const repetidos = new Set<string>();
-  for (let i = 1; i < ordem.length; i++) {
-    const anteriores = new Map<string, number>();
-    for (const t of porFatura.get(ordem[i - 1]) ?? []) anteriores.set(chave(t), (anteriores.get(chave(t)) ?? 0) + 1);
-    for (const t of porFatura.get(ordem[i]) ?? []) {
-      const n = anteriores.get(chave(t)) ?? 0;
-      if (n > 0) {
-        repetidos.add(t.id);
-        anteriores.set(chave(t), n - 1);
-      }
+  for (const [mes, creditos] of porMes) {
+    const anteriores = [...(porMes.get(somarMesesAqui(mes, -1)) ?? [])];
+    for (const t of creditos) {
+      if (ehCashbackInvertido(t)) continue; // é o original
+      const i = anteriores.findIndex((a) => chave(a) === chave(t) && mesmoDia(a, t));
+      if (i < 0) continue;
+      repetidos.add(t.id);
+      anteriores.splice(i, 1);
     }
   }
   return repetidos;
@@ -193,12 +222,10 @@ export function mapearTransacaoCartao(
   t: PluggyTransacao,
   ctx: { cartaoId: string; vencimentoPorFatura: Map<string, string>; ajustePrevisao?: number },
 ): LinhaImportada | null {
-  const valor = valorComSinal(t);
+  const valor = ehCashbackInvertido(t) ? -valorComSinal(t) : valorComSinal(t);
   if (valor === 0) return null;
   const descricao = descricaoDe(t);
   if (SALDO_ANTERIOR.test(descricao)) return null;
-  // Cashback nunca é cobrança: o "débito" de cashback que a Caixa manda junto do crédito é falso.
-  if (valor < 0 && /cashback/i.test(descricao)) return null;
   if (valor > 0 && (t.operationType === "PAGAMENTO_FATURA" || PAGAMENTO_NO_CARTAO.test(descricao))) {
     return null;
   }
