@@ -9,7 +9,7 @@ import { exigirUsuario } from "@/lib/supabase/acesso";
 import { dataBr, ehMes, hoje, somarMeses } from "@/lib/datas";
 import { formatarReais } from "@/lib/dinheiro";
 import { faturaComVencimentoEm, faturaDaCompra } from "@/lib/fatura";
-import { COLUNAS_FATURA, comSituacaoGrupo, type FaturaLinha } from "@/lib/faturas";
+import { cartoesEmOrdem, COLUNAS_FATURA, comSituacaoGrupo, type FaturaLinha } from "@/lib/faturas";
 import { COLUNAS_LANCAMENTO, type LancamentoLinha } from "@/lib/lancamentos";
 import { previstoPorMes } from "@/lib/parcelas-previstas";
 import { carregarPrevistas } from "@/lib/parcelas-previstas-dados";
@@ -38,13 +38,6 @@ type Cartao = {
   final: string | null;
 };
 
-/** Titulares em ordem de nome, cada um seguido dos seus adicionais. */
-function emOrdem(cartoes: Cartao[]): Cartao[] {
-  const ids = new Set(cartoes.map((c) => c.id));
-  const titulares = cartoes.filter((c) => !c.titular_id || !ids.has(c.titular_id));
-  return titulares.flatMap((t) => [t, ...cartoes.filter((c) => c.titular_id === t.id)]);
-}
-
 const MESES_CURTOS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 const rotuloMes = (mes: string) => `${MESES_CURTOS[Number(mes.slice(5, 7)) - 1]}/${mes.slice(2, 4)}`;
 const compacto = new Intl.NumberFormat("pt-BR", { notation: "compact", maximumFractionDigits: 1 });
@@ -60,7 +53,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/faturas">, "searchPar
     .from("cartoes")
     .select("id, nome, limite_centavos, dia_fechamento, dia_vencimento, titular_id, final")
     .order("nome");
-  const cartoes = emOrdem((cartoesR.data ?? []) as Cartao[]);
+  const cartoes = cartoesEmOrdem((cartoesR.data ?? []) as Cartao[]);
   const cartao = cartoes.find((c) => c.id === sp.cartao) ?? cartoes[0];
 
   if (!cartao) {

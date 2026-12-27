@@ -110,3 +110,15 @@ export function comSituacaoGrupo(linhas: FaturaLinha[], hoje: string): FaturaCom
     };
   });
 }
+
+/**
+ * Ordem dos cartões em Faturas (o primeiro é o que abre): antes o titular que tem adicional, que é o
+ * cartão principal do dono, seguido dos adicionais; depois os outros, na ordem recebida (nome).
+ */
+export function cartoesEmOrdem<C extends { id: string; titular_id: string | null }>(cartoes: C[]): C[] {
+  const ids = new Set(cartoes.map((c) => c.id));
+  const grupos = cartoes
+    .filter((c) => !c.titular_id || !ids.has(c.titular_id))
+    .map((t) => [t, ...cartoes.filter((c) => c.titular_id === t.id)]);
+  return [...grupos.filter((g) => g.length > 1), ...grupos.filter((g) => g.length === 1)].flat();
+}

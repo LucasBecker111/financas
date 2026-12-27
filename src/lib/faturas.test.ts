@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { comPrevistas, comSituacao, comSituacaoGrupo, type FaturaLinha } from "./faturas.ts";
+import { cartoesEmOrdem, comPrevistas, comSituacao, comSituacaoGrupo, type FaturaLinha } from "./faturas.ts";
 
 const f = (cartao: string, total: number, pago: number, titular: string | null = null): FaturaLinha => ({
   cartao_id: cartao,
@@ -75,5 +75,13 @@ describe("faturas com as parcelas previstas", () => {
 
   it("mês futuro só com parcela do adicional: o valor aparece no titular", () => {
     assert.deepEqual(aPagar([p("deborah", "2027-02", -900)], "2027-02"), [["deborah", "aberta", 0], ["caixa", "aberta", 900]]);
+  });
+});
+
+describe("ordem dos cartões", () => {
+  it("titular com adicional primeiro, seguido do adicional; os outros por nome", () => {
+    const c = (id: string, titular_id: string | null = null) => ({ id, titular_id });
+    const ordem = cartoesEmOrdem([c("aadvantage"), c("deborah", "caixa"), c("caixa"), c("personnalite")]);
+    assert.deepEqual(ordem.map((x) => x.id), ["caixa", "deborah", "aadvantage", "personnalite"]);
   });
 });
