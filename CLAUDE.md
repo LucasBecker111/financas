@@ -66,6 +66,7 @@
 - `supabase/migrations/` — esquema do banco em SQL (tabelas + RLS), aplicado em ordem pelo nome do arquivo. Nunca edite uma migração já aplicada; crie uma nova.
 - `supabase/tests/` — testes do banco com PGlite (Postgres em memória que imita o mínimo do Supabase: `auth.uid()`, papéis `anon`/`authenticated`). Toda regra nova do banco ganha teste aqui, inclusive de segurança por linha.
 - `src/app/(app)/` — telas com login; cada Server Action chama `exigirUsuario()` antes de gravar.
+- Celular: o dono usa no iPhone 16/17 Pro (402 px de largura); nenhuma tela pode passar dessa largura. Campos têm letra de 16px em telas de toque (`globals.css`), senão o Safari amplia a página ao tocar neles.
 - Comandos: `npm run dev` (rodar), `npm test` (testes), `npm run lint`, `npm run build`.
 
 ## Forma de trabalhar

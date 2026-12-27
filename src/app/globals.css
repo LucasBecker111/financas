@@ -182,3 +182,28 @@
 .recharts-wrapper *:focus-visible {
   outline: none;
 }
+
+/*
+ * Celular (telas de toque). O Safari do iPhone amplia a página ao tocar num campo com letra menor que
+ * 16px e continua ampliado depois: a tela fica maior que o aparelho e "flutua" para os lados.
+ * Fora de @layer para valer sobre as classes text-xs/text-sm dos campos.
+ */
+@media (pointer: coarse) {
+  html {
+    touch-action: manipulation; /* sem zoom por toque duplo; com dois dedos continua */
+  }
+  input:not([type="checkbox"], [type="radio"], [type="color"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+  /* No iPhone o campo de data ignora a largura do formulário. */
+  input[type="date"] {
+    min-width: 0;
+    -webkit-appearance: none;
+    appearance: none;
+  }
+  input[type="date"]::-webkit-date-and-time-value {
+    text-align: start;
+  }
+}
