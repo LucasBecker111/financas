@@ -23,6 +23,19 @@ describe("simulações do planejamento", () => {
     await q(`insert into simulacoes (nome, tipo, categoria_id, mes_inicio, mes_fim) values ('Mercado', 'corte', $1, '2027-03-01', '2027-12-01')`, [categoria]);
   });
 
+  it("novo valor por mês: positivo, com período e sem percentual", async () => {
+    const novo = (valores: string) =>
+      q(`insert into simulacoes (nome, tipo, valor_centavos, percentual, mes_inicio, mes_fim) values ${valores} returning id`);
+    const [{ id }] = (await novo(`('Aluguel', 'valor', 450000, null, '2027-03-01', '2027-12-01')`)) as { id: string }[];
+    await q(`delete from simulacoes where id = $1`, [id]);
+    for (const v of [
+      `('X', 'valor', 0, null, '2027-03-01', '2027-12-01')`,
+      `('X', 'valor', -100, null, '2027-03-01', '2027-12-01')`,
+      `('X', 'valor', null, 10, '2027-03-01', '2027-12-01')`,
+      `('X', 'valor', 100, null, '2027-03-01', null)`,
+    ]) await assert.rejects(novo(v), /check/, v);
+  });
+
   it("barra combinações sem sentido", async () => {
     const ruins = [
       `('X', 'gasto', 'unica', 0, null, null, '2027-05-01', null)`,

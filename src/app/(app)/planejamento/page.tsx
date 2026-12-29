@@ -96,6 +96,7 @@ async function Conteudo() {
           itens={simulacoes.map((s) => ({ ...s, impacto: p.impactos.get(s.id)!.economia, depois: p.impactos.get(s.id)!.depois }))}
           grupos={arvore(dados.categorias)}
           porMes={Object.fromEntries(p.porMes)}
+          valores={Object.fromEntries(p.valores)}
           de={de}
           ate={ate}
           bloqueada={simR.error != null}

@@ -33,6 +33,9 @@ export async function salvarSimulacao(id: string | null, entrada: EntradaSimulac
     id === null
       ? await supabase.from("simulacoes").insert(linha).select("id")
       : await supabase.from("simulacoes").update(linha).eq("id", String(id)).select("id");
+  if (r.error?.code === "23514" && linha.tipo === "valor") {
+    return { erro: "Falta atualizar o banco: rode a migração 20261229100000_simulacoes_novo_valor.sql no SQL Editor do Supabase." };
+  }
   if (r.error) return { erro: `Não foi possível salvar: ${r.error.message}` };
   if (!r.data.length) return { erro: "Esta simulação não existe mais." };
   revalidatePath("/planejamento");

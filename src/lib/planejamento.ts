@@ -5,7 +5,8 @@ import { ehMes, nomeDoMes, somarMeses } from "./datas.ts";
 import { formatarReais, lerValor } from "./dinheiro.ts";
 import { parcelasQueSomam, type VisaoDoAno } from "./orcamento.ts";
 
-export type TipoSimulacao = "gasto" | "receita" | "ajuste" | "corte";
+/** `valor`: a categoria passa a custar X por mês; `ajuste`: mais ou menos X (ou %) sobre o orçado. */
+export type TipoSimulacao = "gasto" | "receita" | "ajuste" | "valor" | "corte";
 export type FormaSimulacao = "unica" | "parcelada" | "mensal";
 
 export type Simulacao = {
@@ -14,7 +15,7 @@ export type Simulacao = {
   tipo: TipoSimulacao;
   categoria_id: string | null;
   forma: FormaSimulacao | null;
-  /** Gasto/receita: total (única, parcelada) ou por mês (mensal). Ajuste: por mês, com sinal. */
+  /** Gasto/receita: total (única, parcelada) ou por mês (mensal). Ajuste: por mês, com sinal. Valor: o novo valor por mês. */
   valor_centavos: number | null;
   percentual: number | null;
   parcelas: number | null;
@@ -83,23 +84,34 @@ function aplicar(base: Estado, simulacoes: Simulacao[], meses: string[], de: str
     const antes = folhas.map(total);
     mudar();
     // Sem nome próprio, a mudança leva o da categoria: o verbo diz o que ela faz.
+    const mensal = formatarReais(Number(s.valor_centavos ?? 0)).replace(/,00$/, "");
     const verbo = s.tipo === "corte" ? "Cortar" : (s.percentual ?? s.valor_centavos ?? 0) > 0 ? "Aumentar" : "Reduzir";
-    const nome = s.nome === nomeDe.get(s.categoria_id ?? "") ? `${verbo} ${s.nome}` : s.nome;
+    const nome = s.nome === nomeDe.get(s.categoria_id ?? "") ? (s.tipo === "valor" ? `${s.nome} a ${mensal}/mês` : `${verbo} ${s.nome}`) : s.nome;
     folhas.forEach((f, k) => {
       const valor = total(f) - antes[k];
       if (valor) e.efeitos.push({ linha: f.id, grupo: f.grupo, tipo: e.receita.includes(f) ? "receita" : "despesa", id: s.id, nome, valor });
     });
   };
-  // Ajustes sobre o orçamento, na ordem em que foram criados; cortes por último (valem sobre os ajustes).
-  for (const s of simulacoes.filter((x) => x.tipo === "ajuste" && x.categoria_id)) {
+  // Novos valores e ajustes sobre o orçamento, na ordem em que foram criados; cortes por último (valem sobre os ajustes).
+  for (const s of simulacoes.filter((x) => (x.tipo === "ajuste" || x.tipo === "valor") && x.categoria_id)) {
     const folhas = alvo(s);
+    // Grupo com subcategorias e sem valor nenhum: não há como dividir; o valor fica numa linha própria.
+    const vazio = !folhas.some((f) => f.valores.some((v, i) => v && noPeriodo(s, meses[i])));
+    if (vazio && folhas.length > 1 && s.percentual == null && Number(s.valor_centavos) > 0) {
+      const { grupo } = folhas[0];
+      const tipo = e.receita.includes(folhas[0]) ? "receita" : "despesa";
+      const valores = meses.map((mes) => (noPeriodo(s, mes) ? Number(s.valor_centavos) : 0));
+      e.extras.push({ tipo, grupo, valores });
+      e.efeitos.push({ linha: s.id, grupo, tipo, id: s.id, nome: s.nome, valor: valores.reduce((a, b) => a + b, 0) });
+      continue;
+    }
     if (!folhas.length) continue;
     anotar(s, folhas, () => meses.forEach((mes, i) => {
       if (!noPeriodo(s, mes)) return;
       const valores = folhas.map((f) => f.valores[i]);
       const total = valores.reduce((a, b) => a + b, 0);
-      const delta = s.percentual != null ? Math.round((total * s.percentual) / 100) : Number(s.valor_centavos ?? 0);
-      if (delta >= 0) dividir(delta, valores).forEach((d, k) => (folhas[k].valores[i] += d));
+      const delta = s.tipo === "valor" ? Number(s.valor_centavos ?? 0) - total : s.percentual != null ? Math.round((total * s.percentual) / 100) : Number(s.valor_centavos ?? 0);
+      if (delta >= 0) dividir(delta, total ? valores : folhas.map((f) => f.valores.reduce((a, b) => a + b, 0))).forEach((d, k) => (folhas[k].valores[i] += d));
       else {
         // Só dá para reduzir o que ainda não foi gasto.
         const livres = folhas.map((f) => Math.max(0, f.valores[i] - f.piso[i]));
@@ -150,6 +162,8 @@ export type Plano = {
   parcelasPorGrupo: { id: string; nome: string; valor: number }[];
   /** Valor por mês no orçamento atual (sem simulações), em texto, por categoria e subcategoria. */
   porMes: Map<string, string>;
+  /** Os mesmos valores, mês a mês no período. */
+  valores: Map<string, { mes: string; centavos: number }[]>;
   receitas: Par;
   gastos: Par;
   economia: Par;
@@ -233,11 +247,12 @@ export function planejar(p: { visao: VisaoDoAno; de: string; simulacoes: Simulac
     .map((g) => ({ id: g.id, nome: g.nome, valor: doPeriodo(meses.map((_, i) => parcelasQueSomam([g], i))) }))
     .filter((g) => g.valor);
 
-  const porMes = new Map(
+  const valores = new Map(
     [...visao.receitas, ...visao.despesas]
       .flatMap((g) => [g, ...g.subs])
-      .map((l) => [l.id, textoPorMes(meses.slice(inicio).map((mes, k) => ({ mes, centavos: l.valores[inicio + k] })))]),
+      .map((l) => [l.id, meses.slice(inicio).map((mes, k) => ({ mes, centavos: l.valores[inicio + k] }))]),
   );
+  const porMes = new Map([...valores].map(([id, v]) => [id, textoPorMes(v)]));
 
   let acBase = 0;
   let acSim = 0;
@@ -267,7 +282,21 @@ export function planejar(p: { visao: VisaoDoAno; de: string; simulacoes: Simulac
   );
   const antes = { meses: meses.slice(0, inicio), economia: tb.economia.slice(0, inicio).reduce((s, x) => s + x, 0) };
   const par = (x: "receitas" | "gastos" | "economia"): Par => ({ base: doPeriodo(tb[x]), simulado: doPeriodo(ts[x]) });
-  return { meses: linhas, grupos, parcelas: doPeriodo(parcelas), parcelasPorGrupo, porMes, receitas: par("receitas"), gastos: par("gastos"), economia: par("economia"), antes, impactos };
+  return { meses: linhas, grupos, parcelas: doPeriodo(parcelas), parcelasPorGrupo, porMes, valores, receitas: par("receitas"), gastos: par("gastos"), economia: par("economia"), antes, impactos };
+}
+
+/**
+ * Quanto o novo valor muda por mês: "R$ 200 a menos por mês". Compara com a média do que está orçado
+ * entre `inicio` e `fim` (YYYY-MM); vazio se não há mês para comparar.
+ */
+export function diferencaPorMes(novo: number, valores: { mes: string; centavos: number }[], inicio: string, fim: string): string {
+  const periodo = valores.filter((v) => v.mes >= inicio && v.mes <= fim);
+  if (!periodo.length) return "";
+  const media = periodo.reduce((s, v) => s + v.centavos, 0) / periodo.length;
+  const varia = periodo.some((v) => v.centavos !== periodo[0].centavos);
+  const d = Math.round(novo - media);
+  if (!d) return "Igual ao orçamento atual";
+  return `${formatarReais(Math.abs(d)).replace(/,00$/, "")} a ${d > 0 ? "mais" : "menos"} por mês${varia ? ", em média" : ""}`;
 }
 
 /** O que vem do formulário, ainda como texto. */
@@ -278,7 +307,7 @@ export type EntradaSimulacao = {
   forma: string;
   valor: string;
   parcelas: string;
-  /** Ajuste: "reduzir" ou "aumentar", em "reais" (por mês) ou "percentual". */
+  /** Ajuste: "valor" (o novo valor por mês), "reduzir" ou "aumentar"; os dois últimos em "reais" (por mês) ou "percentual". */
   direcao: string;
   unidade: string;
   inicio: string;
@@ -322,7 +351,8 @@ export function lerSimulacao(e: EntradaSimulacao, categorias: Categoria[]): { er
     linha.mes_fim = `${e.fim}-01`;
   }
   if (tipo === "corte") return linha;
-  if (tipo === "ajuste" && e.unidade === "percentual") {
+  const novoValor = tipo === "ajuste" && e.direcao === "valor";
+  if (tipo === "ajuste" && !novoValor && e.unidade === "percentual") {
     const n = /^\d{1,4}$/.test(e.valor.replace(/[%\s]/g, "")) ? Number(e.valor.replace(/[%\s]/g, "")) : 0;
     const max = e.direcao === "aumentar" ? 1000 : 100;
     if (!n || n > max) return { erro: `Use uma porcentagem inteira de 1 a ${max}.` };
@@ -330,7 +360,9 @@ export function lerSimulacao(e: EntradaSimulacao, categorias: Categoria[]): { er
     return linha;
   }
   const valor = lerValor(e.valor.trim());
+  if (novoValor && valor === 0) return { erro: "Para zerar a categoria, use Cortar." };
   if (!valor) return { erro: "Informe um valor, por exemplo 1.234,56." };
+  if (novoValor) return { ...linha, tipo: "valor", valor_centavos: valor };
   linha.valor_centavos = tipo === "ajuste" && e.direcao !== "aumentar" ? -valor : valor;
   if (forma === "parcelada" && !mudaCusto) {
     const n = Number(e.parcelas);

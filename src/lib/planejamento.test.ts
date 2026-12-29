@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Categoria } from "./categorias.ts";
 import { visaoDoAno, type LancOrc } from "./orcamento.ts";
-import { lerSimulacao, mesesDoProjeto, planejar, SEM_CATEGORIA, textoPorMes, type EntradaSimulacao, type Simulacao } from "./planejamento.ts";
+import { diferencaPorMes, lerSimulacao, mesesDoProjeto, planejar, SEM_CATEGORIA, textoPorMes, type EntradaSimulacao, type Simulacao } from "./planejamento.ts";
 
 const c = (id: string, grupo_id: string | null = null, tipo: Categoria["tipo"] = "despesa", extra: Partial<Categoria> = {}): Categoria => ({
   id, nome: id, grupo_id, tipo, ordem: 0, cor: null, ativa: true, ...extra,
@@ -128,6 +128,41 @@ describe("categoria aberta", () => {
   });
 });
 
+describe("novo valor", () => {
+  const novo = (s: Partial<Simulacao>) => sim({ tipo: "valor", mes_inicio: "2027-02-01", mes_fim: "2027-03-01", ...s });
+
+  it("a categoria passa ao valor no período, sem ficar abaixo do já gasto", () => {
+    assert.equal(plano(novo({ categoria_id: "mercado", valor_centavos: 130000 })).impactos.get("s")!.economia, -60000);
+    // Fevereiro já tem 40000 gastos: fica nos 40000; março cai para 30000.
+    assert.equal(plano(novo({ categoria_id: "mercado", valor_centavos: 30000 })).impactos.get("s")!.economia, 60000 + 70000);
+  });
+
+  it("no grupo, divide na proporção de cada subcategoria e nomeia a mudança", () => {
+    const p = plano(novo({ nome: "casa", categoria_id: "casa", valor_centavos: 440000, mes_inicio: "2027-12-01", mes_fim: "2027-12-01" }));
+    const casa = p.grupos.find((g) => g.id === "casa")!;
+    assert.deepEqual(casa.subs.map((s) => [s.id, s.simulado - s.base]), [["aluguel", 30000], ["mercado", 10000]]);
+    assert.equal(casa.subs[0].efeitos[0].nome.replace(/\u00a0/g, " "), "casa a R$ 4.400/mês");
+  });
+
+  it("funciona em categoria sem orçamento; no grupo sem valor vira linha própria", () => {
+    const cats = [...categorias, c("viagem"), c("ferias", "viagem"), c("passeio", "viagem")];
+    const v = visaoDoAno({ ano: 2027, mesAtual: "2026-12", mesAte: "0000-00", categorias: cats, lancamentos, orcamentos });
+    const de = (categoria_id: string) =>
+      planejar({ visao: v, de: "2027-02", simulacoes: [novo({ categoria_id, valor_centavos: 50000 })] }).grupos.find((g) => g.id === "viagem")!;
+    assert.deepEqual(de("ferias").subs.map((s) => [s.id, s.simulado]), [["ferias", 100000]]);
+    assert.deepEqual([de("viagem").simulado, de("viagem").subs.map((s) => [s.id, s.simulado])], [100000, [["s", 100000]]]);
+  });
+
+  it("mostra a diferença por mês enquanto se digita", () => {
+    const v = [100, 100, 200].map((n, i) => ({ mes: `2027-0${i + 1}`, centavos: n * 100 }));
+    const d = (novo: number, a: string, b: string) => diferencaPorMes(novo, v, a, b).replace(/\u00a0/g, " ");
+    assert.equal(d(8000, "2027-01", "2027-02"), "R$ 20 a menos por mês");
+    assert.equal(d(20000, "2027-02", "2027-03"), "R$ 50 a mais por mês, em média");
+    assert.equal(d(10000, "2027-01", "2027-02"), "Igual ao orçamento atual");
+    assert.equal(d(10000, "2028-01", "2028-02"), "");
+  });
+});
+
 describe("valor por mês", () => {
   const texto = (...cs: number[]) => textoPorMes(cs.map((centavos, i) => ({ mes: `2027-0${i + 1}`, centavos }))).replace(/\u00a0/g, " ");
 
@@ -165,6 +200,13 @@ describe("formulário da simulação", () => {
       ...base, tipo: "ajuste", categoria_id: "mercado", percentual: 10, mes_fim: "2027-12-01",
     });
     assert.deepEqual(ler({ tipo: "corte", categoriaId: "lazer", valor: "" }), { ...base, tipo: "corte", categoria_id: "lazer", mes_fim: "2027-12-01" });
+  });
+
+  it("novo valor vira o tipo valor; zero manda usar Cortar", () => {
+    const l = ler({ tipo: "ajuste", nome: "", categoriaId: "mercado", direcao: "valor", unidade: "percentual", valor: "1.300" });
+    assert.ok(!("erro" in l));
+    assert.deepEqual([l.tipo, l.valor_centavos, l.percentual, l.mes_fim], ["valor", 130000, null, "2027-12-01"]);
+    assert.deepEqual(ler({ tipo: "ajuste", categoriaId: "mercado", direcao: "valor", valor: "0" }), { erro: "Para zerar a categoria, use Cortar." });
   });
 
   it("avisa o que falta", () => {

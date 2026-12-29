@@ -5,12 +5,13 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { PlusIcon } from "lucide-react";
 import type { Grupo } from "@/lib/categorias";
 import { nomeDoMes, somarMeses } from "@/lib/datas";
-import { formatarReais } from "@/lib/dinheiro";
-import type { EntradaSimulacao, FormaSimulacao, Simulacao, TipoSimulacao } from "@/lib/planejamento";
+import { formatarReais, lerValor } from "@/lib/dinheiro";
+import { diferencaPorMes, type EntradaSimulacao, type FormaSimulacao, type Simulacao, type TipoSimulacao } from "@/lib/planejamento";
 import { botao, botaoPerigo, botaoSecundario, Campo, campo } from "@/components/campos";
 import { cn } from "@/lib/utils";
 import { excluirSimulacao, ligarSimulacao, salvarSimulacao } from "./acoes";
 
+type Valores = Record<string, { mes: string; centavos: number }[]>;
 type Item = Simulacao & { impacto: number; depois: number };
 
 const curto = (mes: string) => `${nomeDoMes(mes).slice(0, 3)}/${mes.slice(2, 4)}`;
@@ -22,8 +23,9 @@ function descrever(s: Simulacao, categoria: string | undefined): string {
   const inicio = curto(s.mes_inicio);
   const periodo = s.mes_fim && s.mes_fim !== s.mes_inicio ? `${inicio} a ${curto(s.mes_fim)}` : inicio;
   const valor = Number(s.valor_centavos ?? 0);
-  if (s.tipo === "ajuste" || s.tipo === "corte") {
+  if (s.tipo === "ajuste" || s.tipo === "valor" || s.tipo === "corte") {
     if (!categoria) return "A categoria foi apagada: sem efeito. Edite e escolha outra.";
+    if (s.tipo === "valor") return `${categoria} passa a ${semCentavos(valor)} por mês, ${periodo}`;
     if (s.tipo === "corte") return `Cortar ${categoria}, ${periodo}`;
     const quanto = s.percentual != null ? `${Math.abs(s.percentual)}%` : `${semCentavos(Math.abs(valor))} por mês`;
     return `${(s.percentual ?? valor) > 0 ? "Aumentar" : "Reduzir"} ${categoria} em ${quanto}, ${periodo}`;
@@ -41,6 +43,7 @@ export function Simulacoes({
   itens,
   grupos,
   porMes,
+  valores,
   de,
   ate,
   bloqueada,
@@ -49,6 +52,8 @@ export function Simulacoes({
   grupos: Grupo[];
   /** Valor por mês no orçamento atual, em texto, por categoria. */
   porMes: Record<string, string>;
+  /** Os mesmos valores, mês a mês. */
+  valores: Valores;
   de: string;
   ate: string;
   /** Falta a tabela no banco: não dá para criar. */
@@ -103,7 +108,7 @@ export function Simulacoes({
         onClose={() => !janela.current?.open && setAberta(null)}
         className="m-auto w-[min(28rem,calc(100vw-2rem))] rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl backdrop:bg-black/40"
       >
-        {aberta && <Formulario key={aberta.vez} item={aberta.item} grupos={grupos} porMes={porMes} de={de} ate={ate} fechar={() => janela.current?.close()} />}
+        {aberta && <Formulario key={aberta.vez} item={aberta.item} grupos={grupos} porMes={porMes} valores={valores} de={de} ate={ate} fechar={() => janela.current?.close()} />}
       </dialog>
     </section>
   );
@@ -190,12 +195,40 @@ function Botoes<T extends string>({ opcoes, atual, mudar, rotulo }: { opcoes: { 
   );
 }
 
-function Formulario({ item, grupos, porMes, de, ate, fechar }: { item: Item | null; grupos: Grupo[]; porMes: Record<string, string>; de: string; ate: string; fechar: () => void }) {
-  const [tipo, setTipo] = useState<TipoSimulacao>(item?.tipo ?? "gasto");
+function Formulario({
+  item,
+  grupos,
+  porMes,
+  valores,
+  de,
+  ate,
+  fechar,
+}: {
+  item: Item | null;
+  grupos: Grupo[];
+  porMes: Record<string, string>;
+  valores: Valores;
+  de: string;
+  ate: string;
+  fechar: () => void;
+}) {
+  // Na tela, "novo valor" é uma das formas de Ajustar.
+  const [tipo, setTipo] = useState<TipoSimulacao>(item?.tipo === "valor" ? "ajuste" : (item?.tipo ?? "gasto"));
   const [forma, setForma] = useState<FormaSimulacao>(item?.forma ?? "unica");
   const [categoriaId, setCategoriaId] = useState(item?.categoria_id ?? "");
-  const [direcao, setDirecao] = useState<"reduzir" | "aumentar">((item?.percentual ?? item?.valor_centavos ?? 0) > 0 && item?.tipo === "ajuste" ? "aumentar" : "reduzir");
+  const [direcao, setDirecao] = useState<"valor" | "reduzir" | "aumentar">(
+    item?.tipo !== "ajuste" ? "valor" : Number(item.percentual ?? item.valor_centavos) > 0 ? "aumentar" : "reduzir",
+  );
   const [unidade, setUnidade] = useState<"reais" | "percentual">(item?.percentual != null ? "percentual" : "reais");
+  const [valor, setValor] = useState(
+    item?.percentual != null
+      ? String(Math.abs(item.percentual))
+      : item?.valor_centavos != null
+        ? (Math.abs(Number(item.valor_centavos)) / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2 })
+        : "",
+  );
+  const [inicio, setInicio] = useState(item?.mes_inicio.slice(0, 7) ?? de);
+  const [fim, setFim] = useState(item?.mes_fim?.slice(0, 7) ?? ate);
   const [confirmar, setConfirmar] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [salvando, iniciar] = useTransition();
@@ -230,8 +263,8 @@ function Formulario({ item, grupos, porMes, de, ate, fechar }: { item: Item | nu
   const salvar = (f: FormData) => {
     const t = (n: string) => String(f.get(n) ?? "");
     const entrada: EntradaSimulacao = {
-      tipo, forma, categoriaId, direcao, unidade,
-      nome: t("nome"), valor: t("valor"), parcelas: t("parcelas"), inicio: t("inicio"), fim: t("fim"),
+      tipo, forma, categoriaId, direcao, unidade, valor, inicio, fim,
+      nome: t("nome"), parcelas: t("parcelas"),
     };
     executar(() => salvarSimulacao(item?.id ?? null, entrada));
   };
@@ -240,13 +273,11 @@ function Formulario({ item, grupos, porMes, de, ate, fechar }: { item: Item | nu
   const visiveis = grupos.filter((g) => mudaCusto || g.tipo === (tipo === "receita" ? "receita" : "despesa"));
   // Mudança sem nome próprio guarda o da categoria: o campo volta vazio, para acompanhar a categoria escolhida.
   const daCategoria = grupos.flatMap((g) => [g, ...g.subcategorias]).find((c) => c.id === item?.categoria_id)?.nome;
-  const nomeInicial = (item?.tipo === "ajuste" || item?.tipo === "corte") && item.nome === daCategoria ? "" : item?.nome;
-  const valorInicial =
-    item?.percentual != null
-      ? String(Math.abs(item.percentual))
-      : item?.valor_centavos != null
-        ? (Math.abs(Number(item.valor_centavos)) / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2 })
-        : "";
+  const nomeInicial = (item?.tipo === "ajuste" || item?.tipo === "valor" || item?.tipo === "corte") && item.nome === daCategoria ? "" : item?.nome;
+  const novoValor = tipo === "ajuste" && direcao === "valor";
+  const emPercentual = tipo === "ajuste" && !novoValor && unidade === "percentual";
+  const centavos = novoValor ? lerValor(valor.trim()) : null;
+  const diferenca = centavos && categoriaId ? diferencaPorMes(centavos, valores[categoriaId] ?? [], inicio, fim) : "";
 
   return (
     <form
@@ -308,14 +339,20 @@ function Formulario({ item, grupos, porMes, de, ate, fechar }: { item: Item | nu
       </Campo>
 
       {tipo === "ajuste" && (
-        <div className="grid grid-cols-2 gap-3">
+        <div className="space-y-3">
           <Botoes
-            rotulo="Direção"
-            opcoes={[{ id: "reduzir", texto: "Reduzir" }, { id: "aumentar", texto: "Aumentar" }]}
+            rotulo="Como ajustar"
+            opcoes={[{ id: "valor", texto: "Novo valor" }, { id: "reduzir", texto: "Reduzir" }, { id: "aumentar", texto: "Aumentar" }]}
             atual={direcao}
-            mudar={setDirecao}
+            mudar={(d) => {
+              // Um valor cheio não serve de diferença, nem o contrário.
+              if ((d === "valor") !== (direcao === "valor")) setValor("");
+              setDirecao(d);
+            }}
           />
-          <Botoes rotulo="Unidade" opcoes={[{ id: "reais", texto: "R$" }, { id: "percentual", texto: "%" }]} atual={unidade} mudar={setUnidade} />
+          {!novoValor && (
+            <Botoes rotulo="Unidade" opcoes={[{ id: "reais", texto: "Em R$" }, { id: "percentual", texto: "Em %" }]} atual={unidade} mudar={setUnidade} />
+          )}
         </div>
       )}
       {!mudaCusto && (
@@ -329,13 +366,15 @@ function Formulario({ item, grupos, porMes, de, ate, fechar }: { item: Item | nu
 
       <div className="grid grid-cols-2 gap-3">
         {tipo !== "corte" && (
+          <div className={mudaCusto ? "col-span-2" : undefined}>
           <Campo
             rotulo={
-              tipo === "ajuste" ? (unidade === "percentual" ? "Quanto (%)" : "Quanto por mês (R$)") : forma === "mensal" ? "Valor por mês (R$)" : "Valor total (R$)"
+              novoValor ? "Novo valor por mês (R$)" : tipo === "ajuste" ? (emPercentual ? "Quanto (%)" : "Quanto por mês (R$)") : forma === "mensal" ? "Valor por mês (R$)" : "Valor total (R$)"
             }
           >
-            <input name="valor" required inputMode="decimal" autoComplete="off" defaultValue={valorInicial} placeholder={unidade === "percentual" && tipo === "ajuste" ? "10" : "0,00"} className={campo} />
+            <input name="valor" required inputMode="decimal" autoComplete="off" value={valor} onChange={(e) => setValor(e.target.value)} placeholder={emPercentual ? "10" : "0,00"} className={campo} />
           </Campo>
+          </div>
         )}
         {!mudaCusto && forma === "parcelada" && (
           <Campo rotulo="Parcelas">
@@ -343,18 +382,23 @@ function Formulario({ item, grupos, porMes, de, ate, fechar }: { item: Item | nu
           </Campo>
         )}
         <Campo rotulo={comFim ? "De" : forma === "parcelada" ? "Primeira parcela em" : "Mês"}>
-          <select name="inicio" defaultValue={inicial ?? de} className={campo}>
+          <select name="inicio" value={inicio} onChange={(e) => setInicio(e.target.value)} className={campo}>
             {opcoesMes}
           </select>
         </Campo>
         {comFim && (
           <Campo rotulo="Até">
-            <select name="fim" defaultValue={final ?? ate} className={campo}>
+            <select name="fim" value={fim} onChange={(e) => setFim(e.target.value)} className={campo}>
               {opcoesMes}
             </select>
           </Campo>
         )}
       </div>
+      {diferenca && (
+        <p aria-live="polite" className="text-sm font-medium tabular-nums">
+          {diferenca}
+        </p>
+      )}
       <p className="text-xs text-muted-foreground">
         {!mudaCusto
           ? "Conta no mês em que o dinheiro sai ou entra. No cartão, use o mês da fatura."
