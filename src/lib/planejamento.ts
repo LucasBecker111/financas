@@ -1,8 +1,8 @@
 // Planejamento: como o ano termina com o orçamento atual e com as simulações ligadas.
 // Parte da visão do ano (orcamento.ts) com o orçamento variável inteiro; nada aqui é gravado.
 import type { Categoria, TipoCategoria } from "./categorias.ts";
-import { ehMes, somarMeses } from "./datas.ts";
-import { lerValor } from "./dinheiro.ts";
+import { ehMes, nomeDoMes, somarMeses } from "./datas.ts";
+import { formatarReais, lerValor } from "./dinheiro.ts";
 import { parcelasQueSomam, type VisaoDoAno } from "./orcamento.ts";
 
 export type TipoSimulacao = "gasto" | "receita" | "ajuste" | "corte";
@@ -119,6 +119,23 @@ function aplicar(base: Estado, simulacoes: Simulacao[], meses: string[], de: str
 
 export type Efeito = { id: string; nome: string; valor: number };
 /** `efeitos`: as simulações ligadas que mudam a linha; a soma deles é simulado − base. */
+/**
+ * Quanto a linha custa por mês, em texto: "R$ 1.500/mês" (igual em todos), "R$ 108/mês em 7 meses"
+ * (igual, mas só em alguns) ou "média de R$ 6.731/mês" (varia). Vazio quando não há valor.
+ */
+export function textoPorMes(valores: { mes: string; centavos: number }[]): string {
+  const com = valores.filter((v) => v.centavos !== 0);
+  if (!com.length) return "";
+  const reais = (c: number) => formatarReais(c).replace(/,00$/, "");
+  const valor = com[0].centavos;
+  if (com.every((v) => v.centavos === valor)) {
+    if (com.length === valores.length) return `${reais(valor)}/mês`;
+    return com.length === 1 ? `${reais(valor)}, só em ${nomeDoMes(com[0].mes).split(" ")[0]}` : `${reais(valor)}/mês em ${com.length} meses`;
+  }
+  const media = com.reduce((s, v) => s + v.centavos, 0) / valores.length;
+  return `média de ${reais(Math.round(media / 100) * 100)}/mês`;
+}
+
 export type LinhaPlano = { id: string; nome: string; base: number; simulado: number; efeitos: Efeito[] };
 /** Com `subs`, os efeitos ficam nelas (projeto no grupo inteiro é uma linha própria). */
 export type GrupoPlano = LinhaPlano & { cor: string | null; subs: LinhaPlano[] };
@@ -131,6 +148,8 @@ export type Plano = {
   parcelas: number;
   /** As mesmas parcelas por grupo da compra, na ordem da visão do ano. */
   parcelasPorGrupo: { id: string; nome: string; valor: number }[];
+  /** Valor por mês no orçamento atual (sem simulações), em texto, por categoria e subcategoria. */
+  porMes: Map<string, string>;
   receitas: Par;
   gastos: Par;
   economia: Par;
@@ -214,6 +233,12 @@ export function planejar(p: { visao: VisaoDoAno; de: string; simulacoes: Simulac
     .map((g) => ({ id: g.id, nome: g.nome, valor: doPeriodo(meses.map((_, i) => parcelasQueSomam([g], i))) }))
     .filter((g) => g.valor);
 
+  const porMes = new Map(
+    [...visao.receitas, ...visao.despesas]
+      .flatMap((g) => [g, ...g.subs])
+      .map((l) => [l.id, textoPorMes(meses.slice(inicio).map((mes, k) => ({ mes, centavos: l.valores[inicio + k] })))]),
+  );
+
   let acBase = 0;
   let acSim = 0;
   const linhas = meses.slice(inicio).map((mes, k): MesDoPlano => {
@@ -242,7 +267,7 @@ export function planejar(p: { visao: VisaoDoAno; de: string; simulacoes: Simulac
   );
   const antes = { meses: meses.slice(0, inicio), economia: tb.economia.slice(0, inicio).reduce((s, x) => s + x, 0) };
   const par = (x: "receitas" | "gastos" | "economia"): Par => ({ base: doPeriodo(tb[x]), simulado: doPeriodo(ts[x]) });
-  return { meses: linhas, grupos, parcelas: doPeriodo(parcelas), parcelasPorGrupo, receitas: par("receitas"), gastos: par("gastos"), economia: par("economia"), antes, impactos };
+  return { meses: linhas, grupos, parcelas: doPeriodo(parcelas), parcelasPorGrupo, porMes, receitas: par("receitas"), gastos: par("gastos"), economia: par("economia"), antes, impactos };
 }
 
 /** O que vem do formulário, ainda como texto. */

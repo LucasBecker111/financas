@@ -40,12 +40,15 @@ function descrever(s: Simulacao, categoria: string | undefined): string {
 export function Simulacoes({
   itens,
   grupos,
+  porMes,
   de,
   ate,
   bloqueada,
 }: {
   itens: Item[];
   grupos: Grupo[];
+  /** Valor por mês no orçamento atual, em texto, por categoria. */
+  porMes: Record<string, string>;
   de: string;
   ate: string;
   /** Falta a tabela no banco: não dá para criar. */
@@ -100,7 +103,7 @@ export function Simulacoes({
         onClose={() => !janela.current?.open && setAberta(null)}
         className="m-auto w-[min(28rem,calc(100vw-2rem))] rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl backdrop:bg-black/40"
       >
-        {aberta && <Formulario key={aberta.vez} item={aberta.item} grupos={grupos} de={de} ate={ate} fechar={() => janela.current?.close()} />}
+        {aberta && <Formulario key={aberta.vez} item={aberta.item} grupos={grupos} porMes={porMes} de={de} ate={ate} fechar={() => janela.current?.close()} />}
       </dialog>
     </section>
   );
@@ -187,7 +190,7 @@ function Botoes<T extends string>({ opcoes, atual, mudar, rotulo }: { opcoes: { 
   );
 }
 
-function Formulario({ item, grupos, de, ate, fechar }: { item: Item | null; grupos: Grupo[]; de: string; ate: string; fechar: () => void }) {
+function Formulario({ item, grupos, porMes, de, ate, fechar }: { item: Item | null; grupos: Grupo[]; porMes: Record<string, string>; de: string; ate: string; fechar: () => void }) {
   const [tipo, setTipo] = useState<TipoSimulacao>(item?.tipo ?? "gasto");
   const [forma, setForma] = useState<FormaSimulacao>(item?.forma ?? "unica");
   const [categoriaId, setCategoriaId] = useState(item?.categoria_id ?? "");
@@ -297,6 +300,11 @@ function Formulario({ item, grupos, de, ate, fechar }: { item: Item | null; grup
             ),
           )}
         </select>
+        {mudaCusto && categoriaId && (
+          <span className="mt-1.5 block text-xs text-muted-foreground tabular-nums">
+            Hoje: {porMes[categoriaId] || "sem valor no orçamento deste período"}
+          </span>
+        )}
       </Campo>
 
       {tipo === "ajuste" && (

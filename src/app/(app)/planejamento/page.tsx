@@ -10,7 +10,7 @@ import { arvore } from "@/lib/categorias";
 import { mesPadrao } from "@/lib/mes";
 import { carregarDadosOrcamento } from "@/lib/orcamento-dados";
 import { visaoDoAno } from "@/lib/orcamento";
-import { COLUNAS_SIMULACAO, planejar, type Efeito, type Par, type Simulacao } from "@/lib/planejamento";
+import { COLUNAS_SIMULACAO, planejar, textoPorMes, type Efeito, type Par, type Simulacao } from "@/lib/planejamento";
 import { AvisoConfig } from "../../aviso-config";
 import { Cabecalho, CartaoPainel, Mensagens } from "@/components/comum";
 import { cn } from "@/lib/utils";
@@ -95,6 +95,7 @@ async function Conteudo() {
         <Simulacoes
           itens={simulacoes.map((s) => ({ ...s, impacto: p.impactos.get(s.id)!.economia, depois: p.impactos.get(s.id)!.depois }))}
           grupos={arvore(dados.categorias)}
+          porMes={Object.fromEntries(p.porMes)}
           de={de}
           ate={ate}
           bloqueada={simR.error != null}
@@ -120,9 +121,9 @@ async function Conteudo() {
           <p className="border-b border-border px-5 py-4 text-sm font-semibold">Gastos por categoria</p>
           <ul className="divide-y divide-border">
             {p.grupos.map((g) => (
-              <LinhaGasto key={g.id} nome={g.nome} cor={g.cor} par={g} maior={maior} efeitos={g.efeitos}>
+              <LinhaGasto key={g.id} nome={g.nome} cor={g.cor} par={g} porMes={p.porMes.get(g.id)} maior={maior} efeitos={g.efeitos}>
                 {g.subs.map((s) => (
-                  <Sub key={s.id} nome={s.nome} par={s} efeitos={s.efeitos} />
+                  <Sub key={s.id} nome={s.nome} par={s} porMes={p.porMes.get(s.id)} efeitos={s.efeitos} />
                 ))}
               </LinhaGasto>
             ))}
@@ -135,7 +136,12 @@ async function Conteudo() {
             )}
           </ul>
           <div className="flex items-baseline justify-between gap-3 border-t border-border bg-muted/30 px-5 py-3 text-sm font-semibold tabular-nums">
-            <span>Total</span>
+            <span>
+              Total
+              <span className="block text-xs font-normal text-muted-foreground">
+                {textoPorMes(p.meses.map((m) => ({ mes: m.mes, centavos: m.gastos.base })))}
+              </span>
+            </span>
             <span>
               {formatarReais(p.gastos.simulado)}
               <Diferenca par={p.gastos} subirEhBom={false} />
@@ -217,6 +223,7 @@ function LinhaGasto({
   nota,
   cor,
   par,
+  porMes,
   maior,
   efeitos = [],
   children,
@@ -225,6 +232,8 @@ function LinhaGasto({
   nota?: string;
   cor: string | null;
   par: Par;
+  /** Valor por mês no orçamento atual, já em texto. */
+  porMes?: string;
   maior: number;
   efeitos?: Efeito[];
   children?: React.ReactNode[];
@@ -237,7 +246,7 @@ function LinhaGasto({
         <span className="min-w-0 flex-1">
           <span className="block truncate font-medium">{nome}</span>
           {nota && <span className="block text-xs text-muted-foreground">{nota}</span>}
-          <SemSimular par={par} />
+          <Base par={par} porMes={porMes} />
         </span>
         <span className="shrink-0 text-end font-semibold tabular-nums">
           {formatarReais(par.simulado)}
@@ -263,18 +272,20 @@ function LinhaGasto({
   );
 }
 
-const SemSimular = ({ par }: { par: Par }) =>
-  par.base !== par.simulado && par.base !== 0 ? (
-    <span className="block text-xs font-normal text-muted-foreground tabular-nums">sem simular: {formatarReais(par.base)}</span>
-  ) : null;
+/** Linha de apoio: o valor por mês do orçamento e, se a simulação mudou algo, o total sem ela. */
+function Base({ par, porMes }: { par: Par; porMes?: string }) {
+  const partes = [porMes, par.base !== par.simulado && par.base !== 0 && `sem simular: ${formatarReais(par.base)}`].filter(Boolean);
+  if (!partes.length) return null;
+  return <span className="block text-xs font-normal text-muted-foreground tabular-nums">{partes.join(" · ")}</span>;
+}
 
-function Sub({ nome, par, efeitos = [] }: { nome: string; par: Par; efeitos?: Efeito[] }) {
+function Sub({ nome, par, porMes, efeitos = [] }: { nome: string; par: Par; porMes?: string; efeitos?: Efeito[] }) {
   return (
     <li className="py-1.5 text-sm">
       <div className="flex items-start justify-between gap-3">
         <span className="min-w-0">
           <span className="block truncate">{nome}</span>
-          <SemSimular par={par} />
+          <Base par={par} porMes={porMes} />
         </span>
         <span className="shrink-0 text-end font-medium tabular-nums">
           {formatarReais(par.simulado)}

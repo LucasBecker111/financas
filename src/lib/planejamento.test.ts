@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Categoria } from "./categorias.ts";
 import { visaoDoAno, type LancOrc } from "./orcamento.ts";
-import { lerSimulacao, mesesDoProjeto, planejar, SEM_CATEGORIA, type EntradaSimulacao, type Simulacao } from "./planejamento.ts";
+import { lerSimulacao, mesesDoProjeto, planejar, SEM_CATEGORIA, textoPorMes, type EntradaSimulacao, type Simulacao } from "./planejamento.ts";
 
 const c = (id: string, grupo_id: string | null = null, tipo: Categoria["tipo"] = "despesa", extra: Partial<Categoria> = {}): Categoria => ({
   id, nome: id, grupo_id, tipo, ordem: 0, cor: null, ativa: true, ...extra,
@@ -125,6 +125,25 @@ describe("categoria aberta", () => {
     const lazer = p.grupos.find((g) => g.id === "lazer")!;
     assert.deepEqual(lazer.efeitos.map((x) => [x.nome, x.valor]), [["S", 1000], ["Cortar lazer", -51000]]);
     assert.equal(lazer.simulado, lazer.base - 50000);
+  });
+});
+
+describe("valor por mês", () => {
+  const texto = (...cs: number[]) => textoPorMes(cs.map((centavos, i) => ({ mes: `2027-0${i + 1}`, centavos }))).replace(/\u00a0/g, " ");
+
+  it("igual em todos, igual em alguns, um só mês, variando e vazio", () => {
+    assert.equal(texto(150000, 150000, 150000), "R$ 1.500/mês");
+    assert.equal(texto(13750, 13750), "R$ 137,50/mês");
+    assert.equal(texto(0, 10800, 10800), "R$ 108/mês em 2 meses");
+    assert.equal(texto(0, 70000, 0), "R$ 700, só em fevereiro");
+    assert.equal(texto(100000, 200000, 0), "média de R$ 1.000/mês");
+    assert.equal(texto(0, 0), "");
+  });
+
+  it("no plano vale o orçamento do período, sem as simulações", () => {
+    const p = plano(sim({ tipo: "ajuste", categoria_id: "mercado", percentual: 50, mes_fim: "2027-12-01" }));
+    const de = (id: string) => p.porMes.get(id)?.replace(/\u00a0/g, " ");
+    assert.deepEqual([de("casa"), de("mercado"), de("salario")], ["R$ 4.000/mês", "R$ 1.000/mês", "R$ 10.000/mês"]);
   });
 });
 
