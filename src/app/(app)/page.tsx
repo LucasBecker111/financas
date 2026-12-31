@@ -167,7 +167,8 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
           ) : (
           <>
           {/* Fixo/variável é só classificação: cada subcategoria fica no seu grupo. */}
-          {v.grupos.map((g) => (
+          {/* Grupo sem gasto e sem orçamento no mês não aparece (em Organizar, aparecem todos). */}
+          {v.grupos.filter((g) => [g, ...g.subs].some((x) => x.consumido || x.previsto)).map((g) => (
             <Grupo key={g.id} grupo={g} />
           ))}
 

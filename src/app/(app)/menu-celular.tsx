@@ -1,6 +1,6 @@
 "use client";
 
-// No celular o menu lateral vira uma gaveta, aberta pelo botão do topo. Fecha ao escolher um link.
+// No celular o menu lateral vira uma gaveta, aberta pelo botão do topo. Fecha ao escolher um link ou "Novo lançamento".
 import { useState, type ReactNode } from "react";
 import { MenuIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -19,7 +19,7 @@ export function MenuCelular({ children }: { children: ReactNode }) {
         side="left"
         className="w-72 bg-sidebar p-0 text-sidebar-foreground"
         onClick={(e) => {
-          if ((e.target as HTMLElement).closest("a")) setAberto(false);
+          if ((e.target as HTMLElement).closest("a, [data-fecha-menu]")) setAberto(false);
         }}
       >
         <SheetTitle className="sr-only">Menu</SheetTitle>

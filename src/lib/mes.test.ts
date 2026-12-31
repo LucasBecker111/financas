@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Categoria } from "./categorias.ts";
-import { composicaoDoMes, comprometidoNoMes, mesPadrao, previsaoDeSaldo, restanteDoMes, visaoDoMes, type LancMes } from "./mes.ts";
+import { composicaoDoMes, comprometidoNoMes, dataSugerida, mesPadrao, previsaoDeSaldo, restanteDoMes, visaoDoMes, type LancMes } from "./mes.ts";
 
 const cat = (id: string, tipo: "despesa" | "receita", grupo_id: string | null = null, fixa = false): Categoria => ({
   id, nome: id, tipo, grupo_id, cor: null, ordem: 0, ativa: true, fixa,
@@ -46,6 +46,14 @@ describe("tela Mês", () => {
     assert.equal(mesPadrao("2026-12-24"), "2027-01");
     assert.equal(mesPadrao("2026-12-25"), "2027-02");
     assert.equal(mesPadrao("2027-01-31"), "2027-03");
+  });
+
+  it("data sugerida: hoje nos meses em andamento; dia 1 nos outros", () => {
+    assert.equal(dataSugerida(null, "2026-12-31"), "2026-12-31");
+    assert.equal(dataSugerida("lixo", "2026-12-31"), "2026-12-31");
+    for (const mes of ["2026-12", "2027-01", "2027-02"]) assert.equal(dataSugerida(mes, "2026-12-31"), "2026-12-31");
+    assert.equal(dataSugerida("2026-11", "2026-12-31"), "2026-11-01");
+    assert.equal(dataSugerida("2027-03", "2026-12-31"), "2027-03-01");
   });
 
   it("ainda posso gastar = receitas − aporte − fixos − consumido − parcelas − sem categoria", () => {

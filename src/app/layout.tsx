@@ -10,6 +10,8 @@ const geist = Geist({ subsets: ["latin"], variable: "--font-geist" });
 export const metadata: Metadata = {
   title: "Finanças",
   description: "Finanças pessoais",
+  // Na tela de início do iPhone: abre em tela cheia, com este nome (ícone em apple-icon.png).
+  appleWebApp: { capable: true, title: "Finanças", statusBarStyle: "default" },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

@@ -12,7 +12,7 @@
 // (soma na categoria) e no bloco aparece marcada "no orçamento", sem somar de novo.
 import { contaNoResultado } from "./lancamentos.ts";
 import { arvore, comprometidoDaCategoria, folhas, type Categoria } from "./categorias.ts";
-import { somarMeses } from "./datas.ts";
+import { ehMes, mesDe, somarMeses } from "./datas.ts";
 
 /** Dia em que as compras do mês passam a cair na fatura do mês seguinte (cartão principal). */
 export const DIA_DA_VIRADA = 25;
@@ -21,6 +21,15 @@ export const DIA_DA_VIRADA = 25;
 export function mesPadrao(hoje: string): string {
   const mes = hoje.slice(0, 7);
   return somarMeses(mes, Number(hoje.slice(8, 10)) >= DIA_DA_VIRADA ? 2 : 1);
+}
+
+/**
+ * Data sugerida em "Novo lançamento": hoje, a não ser que a tela esteja num mês já encerrado ou
+ * mais à frente (a compra de hoje no cartão conta até o mês da tela Mês); aí, o dia 1 dele.
+ */
+export function dataSugerida(mesDaTela: string | null, hoje: string): string {
+  const andamento = !ehMes(mesDaTela) || (mesDaTela >= mesDe(hoje) && mesDaTela <= mesPadrao(hoje));
+  return andamento ? hoje : `${mesDaTela}-01`;
 }
 
 export type LancMes = {

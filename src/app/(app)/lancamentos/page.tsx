@@ -2,7 +2,7 @@
 // frontend/src/pages/transactions.tsx e components/mobile-transaction-row.tsx — ver THIRD_PARTY_NOTICES.md.
 import { Suspense } from "react";
 import Link from "next/link";
-import { ArrowDownLeftIcon, ArrowLeftRightIcon, ArrowUpRightIcon, ClockIcon } from "lucide-react";
+import { ArrowDownLeftIcon, ArrowLeftRightIcon, ArrowUpRightIcon, ChevronDownIcon, ClockIcon, PlusIcon } from "lucide-react";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { exigirUsuario } from "@/lib/supabase/acesso";
 import { dataBr, ehMes, hoje, mesDe } from "@/lib/datas";
@@ -10,13 +10,10 @@ import { formatarReais } from "@/lib/dinheiro";
 import { AvisoConfig } from "../../aviso-config";
 import {
   Cabecalho,
-  CartaoPainel,
-  Campo,
   Etiqueta,
   Mensagens,
   SeletorDeMes,
   botao,
-  campo,
   tituloDoMes,
 } from "@/components/comum";
 import {
@@ -35,9 +32,8 @@ import { mesPadrao } from "@/lib/mes";
 import { orcadoPorMes, type Orc } from "@/lib/orcamento";
 import { previstosDoOrcamento } from "@/lib/previstos-orcamento";
 import { arvore, COLUNAS_CATEGORIA, nomeCompleto, type Categoria } from "@/lib/categorias";
-import { OpcoesCategoria } from "@/components/categorias";
 import { BotaoNovaCategoria, NovaCategoria } from "@/components/nova-categoria";
-import { criarLancamento } from "./acoes";
+import { BotaoNovoLancamento } from "@/components/novo-lancamento";
 import { CategoriaRapida, FiltroCategoria } from "./categoria-rapida";
 import { BarraLote, CaixaLinha, CaixaTodos, SelecaoLote } from "./selecao-lote";
 import { BuscaLancamentos, FiltroDeTipo } from "./filtros";
@@ -51,7 +47,7 @@ export default function Pagina(props: PageProps<"/lancamentos">) {
 }
 
 const divisoria =
-  "relative min-w-0 before:absolute before:-start-2.5 before:top-1.5 before:bottom-1.5 before:w-px before:bg-border before:content-['']";
+  "relative min-w-0 sm:not-first:before:absolute sm:not-first:before:-start-2.5 sm:not-first:before:top-1.5 sm:not-first:before:bottom-1.5 sm:not-first:before:w-px sm:not-first:before:bg-border sm:not-first:before:content-['']";
 
 async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searchParams">) {
   const sp = await searchParams;
@@ -208,85 +204,94 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
     : null;
   const periodo = todosMeses ? "todos os meses" : tituloDoMes(mes);
   const resultado = entradas + saidas;
-  // Data sugerida: hoje, nos meses em andamento (a compra de hoje no cartão conta num mês à frente).
-  const dataPadrao = mes >= mesDe(dataHoje) && mes <= mesInicial ? dataHoje : `${mes}-01`;
+  const listaDeGastos = (
+    <ul className="grid gap-x-8 gap-y-2.5 sm:grid-cols-2">
+      {gastos.map((g) => (
+        <li key={g.id}>
+          <Link
+            href={`/lancamentos?mes=${mes}${g.id === "sem" ? "&categoria=sem" : `&categoria=${g.id}`}`}
+            className={cn("group block", filtro === g.id && "font-semibold")}
+          >
+            <span className="flex items-baseline justify-between gap-3 text-sm">
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: g.cor }} />
+                <span className={cn("truncate group-hover:text-primary", g.id === "sem" && "text-amber-600")}>{g.nome}</span>
+              </span>
+              <span className="shrink-0 tabular-nums">
+                {g.previsto > 0 && (
+                  <span className="me-2 text-xs text-muted-foreground">+ {formatarReais(g.previsto)} previstos</span>
+                )}
+                {formatarReais(g.valor)}
+              </span>
+            </span>
+            <span className="mt-1 flex h-1 overflow-hidden rounded-full bg-muted">
+              <span className="block h-full rounded-full" style={{ width: `${(g.valor / maiorGasto) * 100}%`, backgroundColor: g.cor }} />
+              <span className="block h-full opacity-35" style={{ width: `${(g.previsto / maiorGasto) * 100}%`, backgroundColor: g.cor }} />
+            </span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
 
   return (
     <>
       <Cabecalho
         secao="Lançamentos"
         titulo={tituloDoMes(mes)}
-        acao={<SeletorDeMes mes={mes} inicial={mesInicial} href={(m) => `/lancamentos?mes=${m}${extra}`} />}
+        acao={
+          <div className="flex flex-wrap items-center gap-2">
+            <SeletorDeMes mes={mes} inicial={mesInicial} href={(m) => `/lancamentos?mes=${m}${extra}`} />
+            {/* No celular, o + da barra de baixo faz o mesmo. */}
+            <BotaoNovoLancamento className={cn(botao, "hidden lg:inline-flex")}>
+              <PlusIcon className="size-4" />
+              Novo lançamento
+            </BotaoNovoLancamento>
+          </div>
+        }
       />
       <div className="space-y-5">
         <Mensagens erro={sp.erro} ok={sp.ok} />
         {lancR.error && <Mensagens erro={`Não consegui ler o banco: ${lancR.error.message}`} />}
 
         <div className="rounded-xl border border-border bg-card px-5 py-4 shadow-sm">
-          <div className="grid grid-cols-3 gap-x-5">
-            <div className="min-w-0">
-              <p className="mb-1 text-xs font-medium text-muted-foreground">Entradas</p>
-              <p className="text-lg font-bold text-emerald-600 tabular-nums sm:text-xl dark:text-emerald-400">
-                +{formatarReais(entradas)}
-              </p>
-              {previsto && <PrevistoNoMes centavos={previsto.entradas} />}
-            </div>
-            <div className={divisoria}>
-              <p className="mb-1 text-xs font-medium text-muted-foreground">Saídas</p>
-              <p className="text-lg font-bold text-rose-500 tabular-nums sm:text-xl">{formatarReais(saidas)}</p>
-              {previsto && <PrevistoNoMes centavos={previsto.saidas} />}
-            </div>
-            <div className={divisoria}>
-              <p className="mb-1 text-xs font-medium text-muted-foreground">Resultado</p>
-              <p className={cn("text-lg font-bold tabular-nums sm:text-xl", resultado < 0 ? "text-rose-500" : "text-foreground")}>
-                {resultado > 0 ? "+" : ""}
-                {formatarReais(resultado)}
-              </p>
-              {previsto && <PrevistoNoMes centavos={previsto.resultado} />}
-            </div>
+          <div className="grid gap-y-2.5 sm:grid-cols-3 sm:gap-x-5">
+            <Total rotulo="Entradas" centavos={entradas} previsto={previsto?.entradas} cor="text-emerald-600 dark:text-emerald-400" />
+            <Total rotulo="Saídas" centavos={saidas} previsto={previsto?.saidas} cor="text-rose-500" />
+            <Total rotulo="Resultado" centavos={resultado} previsto={previsto?.resultado} cor={resultado < 0 ? "text-rose-500" : "text-foreground"} />
           </div>
-          <p className="mt-3 border-t border-border pt-3 text-xs text-muted-foreground">
-            Regime de caixa: compras no cartão contam no mês do vencimento da fatura. Pagamentos de fatura e
-            transferências aparecem na conta, mas não entram em entradas e saídas.
-            {previsto &&
-              " Previsto = o que já está lançado + receitas e fixos do orçamento que ainda não aconteceram (sem os gastos variáveis e sem o aporte)."}
-          </p>
+          <details className="group/conta mt-3 border-t border-border pt-3 text-xs text-muted-foreground">
+            <summary className="flex cursor-pointer list-none items-center gap-1 hover:text-foreground [&::-webkit-details-marker]:hidden">
+              Como estes números são calculados
+              <ChevronDownIcon className="size-3.5 transition-transform group-open/conta:rotate-180" />
+            </summary>
+            <p className="mt-2">
+              Regime de caixa: compras no cartão contam no mês do vencimento da fatura. Pagamentos de fatura e
+              transferências aparecem na conta, mas não entram em entradas e saídas.
+              {previsto &&
+                " Previsto = o que já está lançado + receitas e fixos do orçamento que ainda não aconteceram (sem os gastos variáveis e sem o aporte)."}
+            </p>
+          </details>
         </div>
 
         {gastos.length > 0 && (
-          <div className="rounded-xl border border-border bg-card px-5 py-4 shadow-sm">
-            <p className="mb-3 text-sm font-semibold">Gastos por categoria</p>
-            <ul className="grid gap-x-8 gap-y-2.5 sm:grid-cols-2">
-              {gastos.map((g) => (
-                <li key={g.id}>
-                  <Link
-                    href={`/lancamentos?mes=${mes}${g.id === "sem" ? "&categoria=sem" : `&categoria=${g.id}`}`}
-                    className={cn("group block", filtro === g.id && "font-semibold")}
-                  >
-                    <span className="flex items-baseline justify-between gap-3 text-sm">
-                      <span className="flex min-w-0 items-center gap-2">
-                        <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: g.cor }} />
-                        <span className={cn("truncate group-hover:text-primary", g.id === "sem" && "text-amber-600")}>{g.nome}</span>
-                      </span>
-                      <span className="shrink-0 tabular-nums">
-                        {g.previsto > 0 && (
-                          <span className="me-2 text-xs text-muted-foreground">+ {formatarReais(g.previsto)} previstos</span>
-                        )}
-                        {formatarReais(g.valor)}
-                      </span>
-                    </span>
-                    <span className="mt-1 flex h-1 overflow-hidden rounded-full bg-muted">
-                      <span className="block h-full rounded-full" style={{ width: `${(g.valor / maiorGasto) * 100}%`, backgroundColor: g.cor }} />
-                      <span className="block h-full opacity-35" style={{ width: `${(g.previsto / maiorGasto) * 100}%`, backgroundColor: g.cor }} />
-                    </span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
+          <>
+            {/* Celular: recolhido, para a lista de lançamentos vir logo depois do resumo. */}
+            <details className="group/gastos rounded-xl border border-border bg-card shadow-sm lg:hidden">
+              <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-3.5 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+                Gastos por categoria
+                <ChevronDownIcon className="size-4 text-muted-foreground transition-transform group-open/gastos:rotate-180" />
+              </summary>
+              <div className="px-5 pb-4">{listaDeGastos}</div>
+            </details>
+            <div className="hidden rounded-xl border border-border bg-card px-5 py-4 shadow-sm lg:block">
+              <p className="mb-3 text-sm font-semibold">Gastos por categoria</p>
+              {listaDeGastos}
+            </div>
+          </>
         )}
 
-        {contas.length + cartoes.length === 0 ? (
+        {contas.length + cartoes.length === 0 && (
           <p className="text-sm text-muted-foreground">
             Cadastre uma conta ou cartão em{" "}
             <Link href="/contas-e-cartoes" className="text-primary hover:underline">
@@ -294,76 +299,13 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
             </Link>{" "}
             para lançar.
           </p>
-        ) : (
-          <div id="novo" className="scroll-mt-20">
-            <CartaoPainel titulo="Novo lançamento">
-              <form action={criarLancamento} className="grid gap-3 sm:grid-cols-6">
-                <input type="hidden" name="mes" value={mes} />
-                <Campo rotulo="Tipo">
-                  <select name="natureza" className={campo} defaultValue="despesa">
-                    <option value="despesa">Despesa</option>
-                    <option value="receita">Receita</option>
-                    <option value="estorno">Estorno (cartão)</option>
-                  </select>
-                </Campo>
-                <div className="sm:col-span-2">
-                  <Campo rotulo="Descrição">
-                    <input name="descricao" required className={campo} />
-                  </Campo>
-                </div>
-                <Campo rotulo="Valor (R$)">
-                  <input name="valor" required className={campo} inputMode="decimal" placeholder="0,00" />
-                </Campo>
-                <Campo rotulo="Data da compra">
-                  <input name="data" type="date" required defaultValue={dataPadrao} className={campo} />
-                </Campo>
-                <Campo rotulo="Parcelas">
-                  <input name="parcelas" type="number" min={1} max={48} defaultValue={1} className={campo} />
-                </Campo>
-                <div className="sm:col-span-3">
-                  <Campo rotulo="Conta ou cartão">
-                    <select name="onde" required className={campo}>
-                      {contas.length > 0 && (
-                        <optgroup label="Contas">
-                          {contas.map((c) => (
-                            <option key={c.id} value={`conta:${c.id}`}>
-                              {c.nome}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                      {cartoes.length > 0 && (
-                        <optgroup label="Cartões">
-                          {cartoes.map((c) => (
-                            <option key={c.id} value={`cartao:${c.id}`}>
-                              {c.nome}
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                    </select>
-                  </Campo>
-                </div>
-                <div className="sm:col-span-2">
-                  <Campo rotulo="Categoria">
-                    <select name="categoria_id" defaultValue="" className={campo}>
-                      <OpcoesCategoria grupos={grupos} />
-                    </select>
-                  </Campo>
-                </div>
-                <div className="flex items-end">
-                  <button className={`${botao} w-full`}>Lançar</button>
-                </div>
-              </form>
-            </CartaoPainel>
-          </div>
         )}
 
         <NovaCategoria grupos={grupos}>
         <SelecaoLote key={`${mes}|${filtro}|${busca}|${todosMeses}|${tipoFiltro}`}>
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-4">
-            <div className="flex min-w-0 items-center gap-3">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
               <p className="text-sm font-semibold">{todosMeses ? "Resultado da busca" : "Lançamentos do mês"}</p>
               <span className="text-xs text-muted-foreground tabular-nums">
                 {lancamentos.length - nPrevistos} {lancamentos.length - nPrevistos === 1 ? "lançamento" : "lançamentos"}
@@ -454,14 +396,22 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
   );
 }
 
-function PrevistoNoMes({ centavos }: { centavos: number }) {
+/** Total do topo: uma linha no celular (o previsto antes do valor), uma coluna no computador. */
+function Total({ rotulo, centavos, previsto, cor }: { rotulo: string; centavos: number; previsto?: number; cor: string }) {
   return (
-    <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-      previsto {centavos > 0 ? "+" : ""}
-      {formatarReais(centavos)}
-    </p>
+    <div className={cn("flex items-baseline gap-3 whitespace-nowrap sm:block", divisoria)}>
+      <p className="text-xs font-medium text-muted-foreground sm:mb-1">{rotulo}</p>
+      <p className={cn("order-last text-base font-bold tabular-nums sm:text-xl", previsto === undefined && "ms-auto", cor)}>
+        {comSinal(centavos)}
+      </p>
+      {previsto !== undefined && (
+        <p className="ms-auto text-xs text-muted-foreground tabular-nums sm:mt-0.5">previsto {comSinal(previsto)}</p>
+      )}
+    </div>
   );
 }
+
+const comSinal = (centavos: number) => `${centavos > 0 ? "+" : ""}${formatarReais(centavos)}`;
 
 /**
  * Gasto do mês por grupo (parcelas incluídas; estorno abate). Sem categoria vira "sem".

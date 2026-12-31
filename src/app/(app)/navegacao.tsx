@@ -6,16 +6,17 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowLeftRightIcon, CalendarDaysIcon, CreditCardIcon, LandmarkIcon, LineChartIcon, PiggyBankIcon, PlugIcon, PlusIcon, TagsIcon, TelescopeIcon, WalletIcon } from "lucide-react";
+import { BotaoNovoLancamento } from "@/components/novo-lancamento";
 import { cn } from "@/lib/utils";
 
-type Item = { href: string; texto: string; Icone: typeof WalletIcon; novo?: string };
+type Item = { href: string; texto: string; Icone: typeof WalletIcon; novo?: boolean };
 
 const SECOES: { titulo: string | null; itens: Item[] }[] = [
   {
     titulo: null,
     itens: [
       { href: "/", texto: "Mês", Icone: CalendarDaysIcon },
-      { href: "/lancamentos", texto: "Lançamentos", Icone: ArrowLeftRightIcon, novo: "/lancamentos#novo" },
+      { href: "/lancamentos", texto: "Lançamentos", Icone: ArrowLeftRightIcon, novo: true },
       { href: "/faturas", texto: "Faturas", Icone: CreditCardIcon },
       { href: "/orcamento", texto: "Orçamento", Icone: PiggyBankIcon },
       { href: "/planejamento", texto: "Planejamento", Icone: TelescopeIcon },
@@ -77,14 +78,11 @@ function Links({ caminho }: { caminho: string | null }) {
                   {texto}
                 </Link>
                 {novo && (
-                  <Link
-                    href={novo}
-                    title="Novo lançamento"
-                    aria-label="Novo lançamento"
+                  <BotaoNovoLancamento
                     className="absolute end-2 flex size-6 items-center justify-center rounded-md border border-sidebar-border bg-sidebar text-sidebar-muted transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground"
                   >
                     <PlusIcon size={14} />
-                  </Link>
+                  </BotaoNovoLancamento>
                 )}
               </div>
             );

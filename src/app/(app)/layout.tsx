@@ -1,9 +1,13 @@
 // Moldura das telas com login: menu lateral fixo, barra superior translúcida e conteúdo centrado.
 // Formato adaptado do Securo (AGPL-3.0), frontend/src/components/app-layout.tsx — ver THIRD_PARTY_NOTICES.md.
+import { Suspense } from "react";
 import { LogOutIcon } from "lucide-react";
 import { BotaoTema } from "@/components/tema";
+import { NovoLancamento } from "@/components/novo-lancamento";
+import { supabaseEnv } from "@/lib/supabase/env";
 import { sair } from "../login/actions";
 import { Logo, MenuLateral } from "./menu-lateral";
+import { EscolhasLancamento } from "./escolhas-lancamento";
 import { MenuCelular } from "./menu-celular";
 import { BarraCelular } from "./barra-celular";
 import { BotaoAtualizar, Sincronizacao } from "./sincronizacao";
@@ -28,6 +32,15 @@ function Acoes() {
 export default function AppLayout({ children }: LayoutProps<"/">) {
   return (
     <Sincronizacao>
+    <NovoLancamento
+      escolhas={
+        supabaseEnv() && (
+          <Suspense fallback={<p className="text-sm text-muted-foreground">Carregando contas e categorias…</p>}>
+            <EscolhasLancamento />
+          </Suspense>
+        )
+      }
+    >
     <div className="min-h-dvh bg-background">
       {/* Celular: topo com o botão do menu (gaveta) */}
       <header className="sticky top-0 z-40 flex h-14 items-center gap-3 border-b border-sidebar-border bg-sidebar px-4 lg:hidden">
@@ -54,6 +67,7 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
       </main>
       <BarraCelular />
     </div>
+    </NovoLancamento>
     </Sincronizacao>
   );
 }

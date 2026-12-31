@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { exigirUsuario, voltar } from "@/lib/supabase/acesso";
 import { lerValor } from "@/lib/dinheiro";
-import { ehData, ehMes } from "@/lib/datas";
+import { ehData, ehMes, nomeDoMes } from "@/lib/datas";
 import { parcelar } from "@/lib/fatura";
 
 type Natureza = "despesa" | "receita" | "estorno";
@@ -22,9 +22,9 @@ function lerOnde(valor: string): { conta_id: string | null; cartao_id: string | 
   return null;
 }
 
-export async function criarLancamento(f: FormData) {
+/** Chamada pela janela "Novo lançamento", que fica aberta em caso de erro. */
+export async function criarLancamento(f: FormData): Promise<{ erro: string } | { ok: string; mes: string }> {
   const { supabase } = await exigirUsuario();
-  const volta = `/lancamentos?mes=${texto(f, "mes")}`;
   const natureza = texto(f, "natureza") as Natureza;
   const descricao = texto(f, "descricao");
   const valor = lerValor(texto(f, "valor"));
@@ -32,22 +32,22 @@ export async function criarLancamento(f: FormData) {
   const onde = lerOnde(texto(f, "onde"));
   const parcelas = Number(texto(f, "parcelas") || "1");
 
-  if (!["despesa", "receita", "estorno"].includes(natureza)) voltar(volta, { erro: "Tipo inválido." });
-  if (!descricao) voltar(volta, { erro: "Informe a descrição." });
-  if (!valor) voltar(volta, { erro: "Valor inválido. Use, por exemplo, 1.234,56." });
-  if (!ehData(data)) voltar(volta, { erro: "Data inválida." });
-  if (!onde) voltar(volta, { erro: "Escolha a conta ou o cartão." });
+  if (!["despesa", "receita", "estorno"].includes(natureza)) return { erro: "Tipo inválido." };
+  if (!descricao) return { erro: "Informe a descrição." };
+  if (!valor) return { erro: "Valor inválido. Use, por exemplo, 1.234,56." };
+  if (!ehData(data)) return { erro: "Data inválida." };
+  if (!onde) return { erro: "Escolha a conta ou o cartão." };
   if (!Number.isInteger(parcelas) || parcelas < 1 || parcelas > 48) {
-    voltar(volta, { erro: "Parcelas devem ser de 1 a 48." });
+    return { erro: "Parcelas devem ser de 1 a 48." };
   }
   if (onde.cartao_id && natureza === "receita") {
-    voltar(volta, { erro: "No cartão, use Despesa ou Estorno (estorno é positivo)." });
+    return { erro: "No cartão, use Despesa ou Estorno (estorno é positivo)." };
   }
   if (onde.conta_id && natureza === "estorno") {
-    voltar(volta, { erro: "Estorno é lançado no cartão. Na conta, use Receita." });
+    return { erro: "Estorno é lançado no cartão. Na conta, use Receita." };
   }
   if (parcelas > 1 && (!onde.cartao_id || natureza !== "despesa")) {
-    voltar(volta, { erro: "Só compras no cartão podem ser parceladas." });
+    return { erro: "Só compras no cartão podem ser parceladas." };
   }
 
   const sinal = natureza === "despesa" ? -1 : 1;
@@ -76,10 +76,15 @@ export async function criarLancamento(f: FormData) {
     }));
   }
 
-  const { error } = await supabase.from("lancamentos").insert(linhas);
-  if (error) voltar(volta, { erro: `Não foi possível salvar: ${error.message}` });
+  // O mês em que caiu (o banco calcula pela fatura); na compra parcelada, o da primeira parcela.
+  const { data: salvas, error } = await supabase.from("lancamentos").insert(linhas).select("mes_caixa").order("mes_caixa");
+  if (error) return { erro: `Não foi possível salvar: ${error.message}` };
   revalidatePath("/", "layout");
-  voltar(volta, { ok: parcelas > 1 ? `Compra lançada em ${parcelas} parcelas.` : "Lançamento salvo." });
+  const mes = String(salvas[0].mes_caixa).slice(0, 7);
+  return {
+    ok: parcelas > 1 ? `Lançado em ${parcelas} parcelas, a partir de ${nomeDoMes(mes)}.` : `Lançado em ${nomeDoMes(mes)}.`,
+    mes,
+  };
 }
 
 type Linha = {

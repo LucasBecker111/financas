@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowLeftRightIcon, CalendarDaysIcon, CreditCardIcon, PiggyBankIcon, PlusIcon } from "lucide-react";
+import { BotaoNovoLancamento } from "@/components/novo-lancamento";
 import { cn } from "@/lib/utils";
 
 const ITENS = [
@@ -49,14 +50,12 @@ function Barra({ caminho }: { caminho: string | null }) {
             <item.Icone className="size-5" />
           </Link>
         ) : (
-          <Link
+          <BotaoNovoLancamento
             key="novo"
-            href="/lancamentos#novo"
-            aria-label="Novo lançamento"
             className="grid size-12 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/30"
           >
             <PlusIcon className="size-5" />
-          </Link>
+          </BotaoNovoLancamento>
         ),
       )}
     </nav>
