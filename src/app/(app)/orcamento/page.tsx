@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 import { Abas } from "./abas";
 import { CelulaPrevisto, EditorDoPrevisto } from "./editar-previsto";
 import { GruposRecolhiveis, LinhaDoGrupo, Seta } from "./grupos-recolhiveis";
+import { MesNoCelular } from "./mes-no-celular";
 import { mesPadrao } from "@/lib/mes";
 
 export default function Pagina(props: PageProps<"/orcamento">) {
@@ -91,6 +92,8 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
   const despesasAno = somaAno(v.totais.despesas);
   const economia = v.totais.acumulado[11];
   const passados = v.meses.filter((m) => m.situacao === "realizado").length;
+  // No celular, um mês por vez: abre no da tela Mês (em outro ano, em janeiro).
+  const mesInicial = Math.max(0, v.meses.findIndex((m) => m.mes === mesPadrao(hoje())));
   const ateAgora = passados ? v.totais.acumulado[passados - 1] : 0;
 
   return (
@@ -134,19 +137,30 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
           </p>
         )}
 
+        <MesNoCelular
+          key={ano}
+          inicial={mesInicial}
+          meses={v.meses.map((m, i) => ({
+            ...m,
+            receitas: v.totais.receitas[i],
+            despesas: v.totais.despesas[i],
+            saldo: v.totais.saldo[i],
+            acumulado: v.totais.acumulado[i],
+          }))}
+        >
         <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
           <JanelaCategoria grupos={arvore(carregado.categorias)}>
           <EditorDoPrevisto>
           <GruposRecolhiveis ids={idsDosGrupos((l) => l.subs.length > 0)} comVazias={idsDosGrupos((l) => l.subs.some((s) => escondida(l, s)))}>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1100px] border-separate border-spacing-0 text-xs tabular-nums">
+            <table className="w-full border-separate border-spacing-0 text-xs max-lg:text-sm max-lg:[&_td]:px-2 max-lg:[&_td]:py-2.5 max-lg:[&_td:last-child]:pe-3 max-lg:[&_th]:px-2 max-lg:[&_th:last-child]:pe-3 max-lg:[&_:is(td,th):first-child]:ps-3 max-lg:[&_[data-grupo]_td:first-child]:ps-7 lg:min-w-[1100px] tabular-nums">
               <thead>
                 <tr>
-                  <th className="sticky start-0 z-10 w-52 border-b border-border bg-card px-4 py-3 text-start text-xs font-medium text-muted-foreground">
+                  <th className="sticky start-0 z-10 lg:w-52 border-b border-border bg-card px-4 py-3 text-start text-xs font-medium text-muted-foreground">
                     Em R$
                   </th>
-                  {v.meses.map(({ mes, situacao }) => (
-                    <th key={mes} className={cn("border-b border-border px-2 py-2 text-end font-medium", fundo(situacao))}>
+                  {v.meses.map(({ mes, situacao }, i) => (
+                    <th key={mes} data-m={i} className={cn("border-b border-border px-2 py-2 text-end font-medium", fundo(situacao))}>
                       <Link href={`/orcamento/mes?mes=${mes}`} className="block hover:text-primary" title="Configurar este mês">
                         <span className="block capitalize">{nomeDoMes(mes).slice(0, 3)}</span>
                         <span className="block text-[9px] font-semibold tracking-wide text-muted-foreground uppercase">
@@ -155,7 +169,10 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
                       </Link>
                     </th>
                   ))}
-                  <th className="border-b border-border px-4 py-2 text-end font-semibold">Total</th>
+                  <th className="border-b border-border px-4 py-2 text-end font-semibold">
+                    <span className="lg:hidden">Ano</span>
+                    <span className="hidden lg:inline">Total</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -183,7 +200,8 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
                   </>
                 )}
               </tbody>
-              <tfoot>
+              {/* No celular, estes totais ficam no resumo do mês, em cima. */}
+              <tfoot className="max-lg:hidden">
                 <Rodape titulo="Receitas" valores={v.totais.receitas} meses={v.meses} />
                 <Rodape titulo="Despesas" valores={v.totais.despesas} meses={v.meses} />
                 <Rodape titulo="Saldo do mês" valores={v.totais.saldo} meses={v.meses} sinal />
@@ -195,6 +213,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/orcamento">, "searchP
           </EditorDoPrevisto>
           </JanelaCategoria>
         </div>
+        </MesNoCelular>
         <p className="px-1 text-xs text-muted-foreground">
           Clique num valor previsto (do mês atual em diante) para mudar o orçamento, e no nome da categoria (ou no lápis) para renomear ou excluir. Regime de caixa: compras no cartão contam no mês do vencimento da fatura. Categorias mostram o gasto à vista;
           parcelas de compras já feitas (inclusive as previstas, que o banco ainda não lançou) ficam no bloco Parcelas
@@ -241,7 +260,7 @@ function Secao({ titulo, valores, meses, cor }: { titulo: string; valores: numbe
         {titulo}
       </td>
       {valores.map((x, i) => (
-        <td key={i} className={cn("border-y border-border px-2 py-2 text-end font-bold", cor, fundo(meses[i].situacao))}>
+        <td key={i} data-m={i} className={cn("border-y border-border px-2 py-2 text-end font-bold", cor, fundo(meses[i].situacao))}>
           {curto(x)}
         </td>
       ))}
@@ -338,6 +357,7 @@ function Linha({
       {valores.map((x, i) => (
         <td
           key={i}
+          data-m={i}
           className={cn(
             "border-b border-border/60 px-2 py-1.5 text-end",
             fundo(meses[i].situacao),
@@ -407,7 +427,7 @@ function JaNosOrcamentos({ valores, meses }: { valores: number[]; meses: Meses }
         Já nos orçamentos das categorias
       </td>
       {valores.map((x, i) => (
-        <td key={i} className={cn("border-b border-border/60 px-2 py-1.5 text-end text-muted-foreground/70", fundo(meses[i].situacao))}>
+        <td key={i} data-m={i} className={cn("border-b border-border/60 px-2 py-1.5 text-end text-muted-foreground/70", fundo(meses[i].situacao))}>
           {x ? `(${curto(x)})` : "—"}
         </td>
       ))}
@@ -457,7 +477,7 @@ function Rodape({
         {titulo}
       </td>
       {valores.map((x, i) => (
-        <td key={i} className={cn("border-t border-border px-2 py-2 text-end font-semibold", fundo(meses[i].situacao), cor(x))}>
+        <td key={i} data-m={i} className={cn("border-t border-border px-2 py-2 text-end font-semibold", fundo(meses[i].situacao), cor(x))}>
           {curto(x)}
         </td>
       ))}
