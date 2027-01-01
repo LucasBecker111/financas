@@ -31,7 +31,7 @@ export function previstosDoOrcamento(p: {
 }
 
 /** Descrição sem o que muda de um mês para o outro (números, datas, pontuação). */
-const chaveDaDescricao = (s: string) =>
+export const chaveDaDescricao = (s: string) =>
   normalizar(s)
     .replace(/\b(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\b/g, " ")
     .replace(/[^a-z]+/g, " ")

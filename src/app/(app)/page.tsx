@@ -2,7 +2,7 @@
 // e o compilado por categoria. Regras e contas em src/lib/mes.ts (com testes).
 import { Suspense } from "react";
 import Link from "next/link";
-import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, CreditCardIcon, LockIcon, RefreshCwIcon, TagIcon, WalletIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, ChevronRightIcon, CreditCardIcon, LockIcon, RefreshCwIcon, TagIcon, WalletIcon } from "lucide-react";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { exigirUsuario } from "@/lib/supabase/acesso";
 import { ehMes, hoje, saudacao } from "@/lib/datas";
@@ -17,6 +17,8 @@ import { carregarPrevistas } from "@/lib/parcelas-previstas-dados";
 import { AvisoConfig } from "../aviso-config";
 import { Cabecalho, Mensagens, SeletorDeMes, botaoSecundario, tituloDoMes } from "@/components/comum";
 import { cn } from "@/lib/utils";
+import { contaNoResultado } from "@/lib/lancamentos";
+import { carregarSugestoes } from "@/lib/sugestoes-dados";
 import { haQuanto, HORAS_DESATUALIZADO, ultimaSincronizacao } from "@/lib/sincronizacao-auto";
 
 export default function Mes(props: PageProps<"/">) {
@@ -83,6 +85,10 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
         parcela_total: p.total,
       })),
   ];
+  const semCategoria = lancamentos
+    .filter((l) => !l.categoria_id && contaNoResultado(l))
+    .map((l) => ({ ...l, id: l.id ?? "", descricao: (l.descricao ?? "").replace(/ \(prevista\)$/, "") }));
+  const sugeridas = (await carregarSugestoes(supabase, semCategoria)).size;
   const falha = catR.error?.message ?? orcR.error?.message ?? metaR.error?.message;
 
   const categorias = (catR.data ?? []) as Categoria[];
@@ -133,6 +139,20 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
             </p>
           )}
         </section>
+
+        {semCategoria.length > 0 && (
+          <Link
+            href={`/lancamentos?mes=${mes}&categoria=sem`}
+            className="flex items-center gap-3 rounded-xl border border-amber-300/60 bg-amber-50 px-5 py-3 text-sm transition-colors hover:bg-amber-100/70 dark:border-amber-500/30 dark:bg-amber-500/10 dark:hover:bg-amber-500/15"
+          >
+            <TagIcon className="size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
+            <span className="min-w-0 flex-1">
+              <strong>{semCategoria.length} para classificar</strong>
+              {sugeridas > 0 && <span className="text-muted-foreground"> · {sugeridas} com sugestão</span>}
+            </span>
+            <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          </Link>
+        )}
 
         {semPlano && (
           <p className="rounded-xl border border-dashed border-border bg-card px-5 py-4 text-sm text-muted-foreground">

@@ -29,12 +29,14 @@ import { buscarTudo } from "@/lib/contas";
 import { carregarPrevistas } from "@/lib/parcelas-previstas-dados";
 import { cn } from "@/lib/utils";
 import { mesPadrao } from "@/lib/mes";
+import { carregarSugestoes } from "@/lib/sugestoes-dados";
 import { orcadoPorMes, type Orc } from "@/lib/orcamento";
 import { previstosDoOrcamento } from "@/lib/previstos-orcamento";
 import { arvore, COLUNAS_CATEGORIA, nomeCompleto, type Categoria } from "@/lib/categorias";
 import { BotaoNovaCategoria, NovaCategoria } from "@/components/nova-categoria";
 import { BotaoNovoLancamento } from "@/components/novo-lancamento";
 import { CategoriaRapida, FiltroCategoria } from "./categoria-rapida";
+import { ConfirmarSugestoes } from "./confirmar-sugestoes";
 import { BarraLote, CaixaLinha, CaixaTodos, SelecaoLote } from "./selecao-lote";
 import { BuscaLancamentos, FiltroDeTipo } from "./filtros";
 
@@ -76,7 +78,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
   const consultar = () => {
     let q = supabase.from("lancamentos").select(COLUNAS_LANCAMENTO);
     if (!todosMeses) q = q.eq("mes_caixa", `${mes}-01`);
-    if (filtro === "sem") q = q.is("categoria_id", null);
+    if (filtro === "sem") q = q.is("categoria_id", null).not("tipo", "in", "(transferencia,pagamento_fatura)");
     else if (doFiltro.length) q = q.in("categoria_id", doFiltro);
     return q.order("data", { ascending: false }).order("created_at", { ascending: false }).order("id");
   };
@@ -172,6 +174,8 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
   const lancamentos = [...previstasDoFiltro, ...lancR.data]
     .filter((l) => combinaBusca(l.descricao, busca) && combinaTipo(l, tipoFiltro))
     .sort((a, b) => (a.data < b.data ? 1 : a.data > b.data ? -1 : 0));
+  // Categoria sugerida nas linhas sem categoria (só na tela, até o dono confirmar).
+  const sugestoes = await carregarSugestoes(supabase, lancamentos);
   const filtrando = !!filtro || busca.trim() !== "" || tipoFiltro !== "todas";
   // Parâmetros dos filtros, para mantê-los ao trocar de mês.
   const manter = new URLSearchParams();
@@ -334,6 +338,9 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
             )}
             <BotaoNovaCategoria />
           </div>
+          {sugestoes.size > 0 && (
+            <ConfirmarSugestoes sugestoes={[...sugestoes].map(([id, categoriaId]) => ({ id, categoriaId }))} />
+          )}
           {lancamentos.length ? (
             <table className="w-full table-fixed text-sm">
               <thead>
@@ -372,6 +379,7 @@ async function Conteudo({ searchParams }: Pick<PageProps<"/lancamentos">, "searc
                           categoriaId={l.categoria_id ?? null}
                           grupos={grupos}
                           cor={corDa(l.categoria_id, porId)}
+                          sugestao={sugestaoDe(sugestoes.get(l.id), porId)}
                         />
                       ) : null
                     }
@@ -438,6 +446,11 @@ function gastosPorGrupo(
     soma.set(id, atual);
   }
   return [...soma.values()].filter((g) => g.valor + g.previsto > 0).sort((a, b) => b.valor + b.previsto - a.valor - a.previsto);
+}
+
+function sugestaoDe(id: string | undefined, porId: Map<string, Categoria>) {
+  const c = id ? porId.get(id) : undefined;
+  return c ? { id: c.id, nome: c.nome } : null;
 }
 
 /** Cor do grupo da categoria (subcategoria usa a cor do grupo). */

@@ -210,6 +210,20 @@ function compraDaPrevista(id: string): string | null {
  * (como no seletor de cada linha). Devolve quantos lançamentos marcados foram alterados.
  */
 export async function definirCategoriaEmLote(ids: string[], categoriaId: string | null): Promise<number> {
+  return gravarCategoria(ids, categoriaId, false);
+}
+
+/**
+ * Aceita as categorias sugeridas (`sugestoes.ts`). Só preenche o que continua sem categoria:
+ * se ela foi escolhida nesse meio-tempo (outra aba), fica a escolhida.
+ */
+export async function confirmarSugestoes(sugestoes: { id: string; categoriaId: string }[]): Promise<void> {
+  const porCategoria = new Map<string, string[]>();
+  for (const s of sugestoes) porCategoria.set(s.categoriaId, [...(porCategoria.get(s.categoriaId) ?? []), s.id]);
+  for (const [categoriaId, ids] of porCategoria) await gravarCategoria(ids, categoriaId, true);
+}
+
+async function gravarCategoria(ids: string[], categoriaId: string | null, soVazias: boolean): Promise<number> {
   const { supabase } = await exigirUsuario();
   const unicos = [...new Set(ids)];
   const validos = unicos.filter((id) => UUID.test(id));
@@ -222,21 +236,19 @@ export async function definirCategoriaEmLote(ids: string[], categoriaId: string 
   let alterados = dePrevistas.length;
   for (let i = 0; i < validos.length; i += BLOCO) {
     const bloco = validos.slice(i, i + BLOCO);
-    const { data, error } = await supabase
-      .from("lancamentos")
-      .update({ categoria_id: categoriaId })
-      .in("id", bloco)
-      .select("compra_id");
+    const q = supabase.from("lancamentos").update({ categoria_id: categoriaId }).in("id", bloco);
+    const { data, error } = await (soVazias ? q.is("categoria_id", null) : q).select("compra_id");
     if (error) throw new Error(`Não foi possível salvar a categoria: ${error.message}`);
     alterados += data?.length ?? 0;
     for (const l of data ?? []) if (l.compra_id) compras.add(l.compra_id);
   }
   const listaCompras = [...compras];
   for (let i = 0; i < listaCompras.length; i += BLOCO) {
-    const { error } = await supabase
+    const q = supabase
       .from("lancamentos")
       .update({ categoria_id: categoriaId })
       .in("compra_id", listaCompras.slice(i, i + BLOCO));
+    const { error } = await (soVazias ? q.is("categoria_id", null) : q);
     if (error) throw new Error(`Não foi possível salvar a categoria nas parcelas: ${error.message}`);
   }
   revalidatePath("/", "layout");
