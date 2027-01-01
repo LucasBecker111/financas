@@ -5,8 +5,9 @@ import Link from "next/link";
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, ChevronRightIcon, CreditCardIcon, LockIcon, RefreshCwIcon, TagIcon, WalletIcon } from "lucide-react";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { exigirUsuario } from "@/lib/supabase/acesso";
-import { ehMes, hoje, saudacao } from "@/lib/datas";
-import { formatarReais } from "@/lib/dinheiro";
+import { dataBr, ehMes, hoje, saudacao } from "@/lib/datas";
+import { formatarReais, formatarReaisInteiros } from "@/lib/dinheiro";
+import { ritmoDoMes, type Ritmo } from "@/lib/ritmo";
 import { buscarTudo } from "@/lib/contas";
 import { arvore, COLUNAS_CATEGORIA, type Categoria } from "@/lib/categorias";
 import { orcadoPorMes, type Orc } from "@/lib/orcamento";
@@ -105,6 +106,7 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
   const configurar = `/orcamento/mes?mes=${mes}`;
   const organizando = sp.organizar === "1";
   const comp = composicaoDoMes(v);
+  const ritmo = semPlano ? null : ritmoDoMes({ visao: v, lancamentos, mes, hoje: hoje() });
 
   return (
     <>
@@ -130,6 +132,18 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
             {negativo ? "−" : ""}
             {formatarReais(Math.abs(v.disponivel))}
           </p>
+          {ritmo && (
+            <p className="mt-1.5 text-sm text-white/85 tabular-nums">
+              {/* Na última semana, o valor por dia diz mais. */}
+              {ritmo.porSemana > 0 &&
+                (ritmo.diasRestantes > 7
+                  ? `≈ ${formatarReaisInteiros(ritmo.porSemana)} por semana · `
+                  : `≈ ${formatarReaisInteiros(ritmo.porDia)} por dia · `)}
+              {ritmo.diasRestantes === 1
+                ? "a fatura fecha hoje"
+                : `${ritmo.diasRestantes} dias até a fatura fechar (${dataBr(ritmo.fecha).slice(0, 5)})`}
+            </p>
+          )}
           {!semPlano && <Composicao c={comp} />}
           {v.aporte < v.metaAporte && (
             <p className="mt-4 text-xs text-white/80">
@@ -162,6 +176,8 @@ async function Painel({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
             </Link>
           </p>
         )}
+
+        {!organizando && ritmo && ritmo.atencao.length > 0 && <Atencao r={ritmo} />}
 
         {/* Compilado por categoria */}
         <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
@@ -541,6 +557,50 @@ function ContaDoLivre({ c, configurar }: { c: Comp; configurar: string }) {
         </Link>
       </p>
     </div>
+  );
+}
+
+const porcento = (f: number) => `${Math.round(f * 100)}%`;
+
+/** Categorias variáveis que passaram do limite ou gastam bem mais rápido que o tempo (ritmo.ts). */
+function Atencao({ r }: { r: Ritmo }) {
+  return (
+    <section className="rounded-2xl border border-border bg-card px-5 py-4 shadow-sm">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <p className="font-semibold">Atenção</p>
+        <p className="text-xs text-muted-foreground">passaram {porcento(r.decorrido)} do período da fatura</p>
+      </div>
+      <ul className="mt-3 space-y-3">
+        {r.atencao.map((c) => (
+          <li key={c.id}>
+            <span className="flex items-baseline justify-between gap-3 text-sm">
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: c.cor ?? "#64748b" }} />
+                <span className="truncate">{c.nome}</span>
+              </span>
+              <strong className="shrink-0 tabular-nums">usou {porcento(c.usado)}</strong>
+            </span>
+            {/* O risco marca quanto do período já passou. */}
+            <span className="relative mt-1.5 block h-1.5 rounded-full bg-muted">
+              <span
+                className={cn("block h-full rounded-full", c.sobra < 0 ? "bg-rose-500" : "bg-amber-500")}
+                style={{ width: porcento(Math.min(1, c.usado)) }}
+              />
+              <span className="absolute -inset-y-0.5 w-0.5 rounded bg-foreground/60" style={{ left: porcento(r.decorrido) }} />
+            </span>
+            <span className="mt-1 block text-[11px] text-muted-foreground tabular-nums">
+              {c.sobra < 0 ? (
+                <span className="text-rose-500">passou {formatarReais(-c.sobra)}</span>
+              ) : r.diasRestantes > 7 ? (
+                `restam ${formatarReais(c.sobra)} · ≈ ${formatarReaisInteiros(c.porSemana)} por semana`
+              ) : (
+                `restam ${formatarReais(c.sobra)}`
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

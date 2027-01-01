@@ -7,6 +7,13 @@ export function formatarReais(centavos: number): string {
   return formato.format(centavos / 100);
 }
 
+const formatoInteiro = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
+
+/** Aproximado, sem centavos: 123456 -> "R$ 1.235" */
+export function formatarReaisInteiros(centavos: number): string {
+  return formatoInteiro.format(centavos / 100);
+}
+
 /**
  * Lê um valor digitado ("1.234,56", "1234.56", "50", "R$ 12,3") e devolve centavos positivos.
  * Devolve null se não for um valor válido.
