@@ -13,6 +13,7 @@ import { arvore, COLUNAS_CATEGORIA, type Categoria } from "@/lib/categorias";
 import { orcadoPorMes, type Orc } from "@/lib/orcamento";
 import { composicaoDoMes, mesPadrao, visaoDoMes, type BlocoGrupo, type LancMes, type LinhaCategoria } from "@/lib/mes";
 import { moverParaGrupo, subirOuDescer } from "./categorias/acoes";
+import { QuadroAtencao } from "./quadro-atencao";
 import { LinkAtualizar } from "./sincronizacao";
 import { carregarPrevistas } from "@/lib/parcelas-previstas-dados";
 import { AvisoConfig } from "../aviso-config";
@@ -565,11 +566,8 @@ const porcento = (f: number) => `${Math.round(f * 100)}%`;
 /** Categorias variáveis que passaram do limite ou gastam bem mais rápido que o tempo (ritmo.ts). */
 function Atencao({ r }: { r: Ritmo }) {
   return (
-    <section className="rounded-2xl border border-border bg-card px-5 py-4 shadow-sm">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <p className="font-semibold">Atenção</p>
-        <p className="text-xs text-muted-foreground">passaram {porcento(r.decorrido)} do período da fatura</p>
-      </div>
+    <QuadroAtencao total={r.atencao.length} passaram={r.atencao.filter((c) => c.sobra < 0).length}>
+      <p className="text-xs text-muted-foreground">O risco marca o tempo: passaram {porcento(r.decorrido)} do período da fatura.</p>
       <ul className="mt-3 space-y-3">
         {r.atencao.map((c) => (
           <li key={c.id}>
@@ -600,7 +598,7 @@ function Atencao({ r }: { r: Ritmo }) {
           </li>
         ))}
       </ul>
-    </section>
+    </QuadroAtencao>
   );
 }
 
